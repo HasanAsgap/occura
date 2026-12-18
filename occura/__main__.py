@@ -64,7 +64,7 @@ def load_spec(args) -> dict:
         if not isinstance(spec, dict):
             raise OccuraError("BAD_TYPE", "spec must be a JSON object")
         return spec
-    if not (args.dtstart and args.tz and args.rrule):
+    if args.dtstart is None or args.tz is None or args.rrule is None:
         raise OccuraError(
             "MISSING_FIELD",
             "give --dtstart, --tz and --rrule, or --spec FILE")

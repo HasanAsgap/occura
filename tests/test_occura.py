@@ -289,6 +289,25 @@ class TestExdateRdateDtstart(unittest.TestCase):
         self.assertEqual(locals_of(r),
                          ["2026-01-01", "2026-01-02", "2026-02-14"])
 
+    def test_rdate_after_until_still_joins(self):
+        # UNTIL bounds the RRULE only; RDATE is a separate recurrence
+        # date (RFC 5545 3.8.5.2), so it survives past UNTIL.
+        r = run("2026-01-01T09:00", "FREQ=DAILY;UNTIL=20260103",
+                tz="UTC", rdates=["2026-01-10T09:00"])
+        self.assertEqual(locals_of(r), ["2026-01-01", "2026-01-02",
+                                        "2026-01-03", "2026-01-10"])
+        self.assertIn("RDATE", r["occurrences"][-1]["reasons"])
+
+    def test_rdate_after_until_still_removed_by_exdate(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY;UNTIL=20260103",
+                tz="UTC", rdates=["2026-01-10T09:00"],
+                exdates=["2026-01-10T09:00"])
+        self.assertEqual(locals_of(r),
+                         ["2026-01-01", "2026-01-02", "2026-01-03"])
+        removed = [e for e in r["ledger"]
+                   if "EXDATE_REMOVED" in e["reasons"]]
+        self.assertEqual(len(removed), 1)
+
     def test_rdate_duplicate_instant_excluded(self):
         r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=2",
                 rdates=["2026-01-02T09:00"])

@@ -644,7 +644,8 @@ def expand(spec) -> dict:
     exhausted = False
     stop_reason = None
 
-    def record(naive: datetime, source_reasons: list[str]) -> bool:
+    def record(naive: datetime, source_reasons: list[str],
+               apply_until: bool = True) -> bool:
         """Resolve + ledger one candidate. Returns False to stop scanning
         because UNTIL was passed."""
         status, reasons, aware, utc = _resolve(naive, zone, gap, fold)
@@ -653,7 +654,7 @@ def expand(spec) -> dict:
             status=status,
             reasons=source_reasons + reasons,
         )
-        if _until_reached(rule, naive, utc):
+        if apply_until and _until_reached(rule, naive, utc):
             entry.status = "excluded"
             entry.reasons = source_reasons + ["PAST_UNTIL"]
             ledger.append(entry)
@@ -805,8 +806,10 @@ def expand(spec) -> dict:
         generated += 1
 
     # RDATEs join the set after the rule; they do not consume COUNT.
+    # UNTIL bounds RRULE generation only (RFC 5545 3.8.5.3), so an RDATE
+    # outside the rule window still joins; EXDATE still removes it.
     for naive in sorted(rdates):
-        record(naive, ["RDATE"])
+        record(naive, ["RDATE"], apply_until=False)
 
     if suppressed_notes:
         notes.append(f"{suppressed_notes} further period note(s) "

@@ -39,6 +39,7 @@ MAX_INPUT_CHARS = 4096
 MAX_OCCURRENCES = 10_000
 MAX_CANDIDATES = 200_000
 MAX_PERIODS = 100_000
+MAX_NOTES = 100
 MAX_LIST_ITEMS = 366
 
 WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
@@ -514,8 +515,16 @@ def _period_candidates(rule: Rule, start: datetime, index: int, notes):
             offset = (start_date.weekday() - rule.wkst) % 7
             week_start = start_date - timedelta(days=offset)
             week_start += timedelta(weeks=index * rule.interval)
-            weekdays = ({b.weekday for b in rule.byday}
-                        if rule.byday else {start_date.weekday()})
+            # BYMONTHDAY limits the whole week when BYDAY is absent:
+            # the DTSTART weekday is only the default when no other
+            # day selector is present (else FREQ=WEEKLY;BYMONTHDAY=1
+            # would miss every 1st not sharing DTSTART's weekday).
+            if rule.byday:
+                weekdays = {b.weekday for b in rule.byday}
+            elif rule.bymonthday:
+                weekdays = set(range(7))
+            else:
+                weekdays = {start_date.weekday()}
             days = []
             for wd in sorted(weekdays):
                 day = week_start + timedelta(days=(wd - rule.wkst) % 7)
@@ -673,6 +682,7 @@ def expand(spec) -> dict:
     # even when it does not itself match the rule; the ledger says so.
     wall_time: time = start.time()
     dtstart_matched = False
+    suppressed_notes = 0
     index = 0
     while True:
         if index >= MAX_PERIODS:
@@ -680,7 +690,12 @@ def expand(spec) -> dict:
             break
         period_notes: list[str] = []
         candidates = _period_candidates(rule, start, index, period_notes)
-        notes.extend(period_notes)
+        # A never-matching rule scans to the year cap; its per-period
+        # notes must not grow unbounded (95k identical lines).
+        room = MAX_NOTES - len(notes)
+        if room > 0:
+            notes.extend(period_notes[:room])
+        suppressed_notes += max(0, len(period_notes) - max(room, 0))
         if candidates is None:
             exhausted = True
             stop_reason = "YEAR_OVERFLOW"
@@ -775,6 +790,9 @@ def expand(spec) -> dict:
     for naive in sorted(rdates):
         record(naive, ["RDATE"])
 
+    if suppressed_notes:
+        notes.append(f"{suppressed_notes} further period note(s) "
+                     f"suppressed (cap {MAX_NOTES})")
     occurrences.sort(key=lambda item: item["utc"])
     truncated = False
     if len(occurrences) > limit:

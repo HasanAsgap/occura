@@ -161,6 +161,32 @@ class TestGoldenRfc(unittest.TestCase):
                          ["2026-01-04", "2026-01-05", "2026-01-19"])
 
 
+    def test_weekly_bymonthday_limits_whole_week(self):
+        # No BYDAY: BYMONTHDAY limits all 7 days of each week, it does
+        # not pin to DTSTART's weekday. DTSTART Thu 2026-06-11 is
+        # always first (consumes COUNT), then the 1sts.
+        r = run("2026-06-11T09:00",
+                "FREQ=WEEKLY;COUNT=4;BYMONTHDAY=1", tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-06-11", "2026-07-01", "2026-08-01",
+                          "2026-09-01"])
+        r = run("2026-02-12T09:00",
+                "FREQ=WEEKLY;COUNT=4;BYMONTHDAY=-1", tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-02-12", "2026-02-28", "2026-03-31",
+                          "2026-04-30"])
+
+
+    def test_never_matching_rule_notes_capped(self):
+        # Feb 30 yearly scans to the year cap; per-period notes are
+        # capped with a suppressed-count summary, not ~8k lines.
+        r = run("2026-01-15T09:00",
+                "FREQ=YEARLY;COUNT=3;BYMONTH=2;BYMONTHDAY=30", tz="UTC")
+        self.assertLessEqual(len(r["notes"]), 101)
+        self.assertIn("suppressed (cap 100)", r["notes"][-1])
+        self.assertEqual(r["meta"]["stop_reason"], "YEAR_OVERFLOW")
+
+
 class TestDstPolicies(unittest.TestCase):
     NY = "America/New_York"
 

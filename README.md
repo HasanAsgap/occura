@@ -100,8 +100,11 @@ libraries hide are stated here and covered by tests:
 - Invalid dates (31 Feb, leap day in a common year) are skipped with a
   note in the ledger output, never rolled into the next month.
 - Hard caps: input length, list sizes, `COUNT`/`limit` ≤ 10,000,
-  candidate and period scan caps — a hostile or never-matching rule
-  terminates with a named `stop_reason` instead of looping.
+  candidate, period and consecutive-empty-period scan caps (the last
+  scaled to ~60 years per frequency, beyond any legitimate sparse
+  gap such as Feb 29 on a fixed weekday) — a hostile or
+  never-matching rule terminates fast with a named `stop_reason`
+  (`EMPTY_STREAK_CAP`) instead of scanning 100,000 periods.
 
 ### Not handled (stated, not hidden)
 

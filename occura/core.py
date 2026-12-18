@@ -39,6 +39,13 @@ MAX_INPUT_CHARS = 4096
 MAX_OCCURRENCES = 10_000
 MAX_CANDIDATES = 200_000
 MAX_PERIODS = 100_000
+# Consecutive periods generating nothing before the scan gives up, scaled
+# to roughly 60 years per frequency: far beyond the longest legitimate
+# sparse gap (Feb 29 on a fixed weekday recurs within ~40 years), yet a
+# never-matching rule (e.g. WEEKLY BYSETPOS=2 over one candidate a week)
+# stops in milliseconds instead of scanning 100,000 periods for seconds.
+MAX_EMPTY_STREAK = {"DAILY": 21_915, "WEEKLY": 3_130,
+                    "MONTHLY": 720, "YEARLY": 60}
 MAX_NOTES = 100
 MAX_LIST_ITEMS = 366
 
@@ -683,6 +690,7 @@ def expand(spec) -> dict:
     wall_time: time = start.time()
     dtstart_matched = False
     suppressed_notes = 0
+    empty_streak = 0
     index = 0
     while True:
         if index >= MAX_PERIODS:
@@ -701,6 +709,7 @@ def expand(spec) -> dict:
             stop_reason = "YEAR_OVERFLOW"
             break
         stop = False
+        generated_before = generated
         for day in candidates:
             naive = datetime.combine(day, wall_time)
             scanned += 1
@@ -744,6 +753,11 @@ def expand(spec) -> dict:
         if len(occurrences) >= limit and rule.count is None \
                 and rule.until is None:
             stop_reason = "LIMIT_REACHED"
+            break
+        empty_streak = empty_streak + 1 if generated == generated_before \
+            else 0
+        if empty_streak >= MAX_EMPTY_STREAK[rule.freq]:
+            stop_reason = "EMPTY_STREAK_CAP"
             break
         index += 1
         # Safety: a rule that can never match (e.g. Feb 30 yearly) must

@@ -178,13 +178,14 @@ class TestGoldenRfc(unittest.TestCase):
 
 
     def test_never_matching_rule_notes_capped(self):
-        # Feb 30 yearly scans to the year cap; per-period notes are
-        # capped with a suppressed-count summary, not ~8k lines.
+        # 1st Monday can never be the 31st; the empty-streak cap stops
+        # the scan after 720 months and per-period notes are capped
+        # with a suppressed-count summary, not hundreds of lines.
         r = run("2026-01-15T09:00",
-                "FREQ=YEARLY;COUNT=3;BYMONTH=2;BYMONTHDAY=30", tz="UTC")
+                "FREQ=MONTHLY;COUNT=3;BYMONTHDAY=31;BYDAY=1MO", tz="UTC")
         self.assertLessEqual(len(r["notes"]), 101)
         self.assertIn("suppressed (cap 100)", r["notes"][-1])
-        self.assertEqual(r["meta"]["stop_reason"], "YEAR_OVERFLOW")
+        self.assertEqual(r["meta"]["stop_reason"], "EMPTY_STREAK_CAP")
 
 
 class TestDstPolicies(unittest.TestCase):
@@ -480,6 +481,21 @@ class TestPropertiesAndDifferential(unittest.TestCase):
                 tz="UTC")
         # Only the forced DTSTART remains.
         self.assertEqual(locals_of(r), ["2026-01-01"])
+
+    def test_impossible_weekly_bysetpos_stops_fast(self):
+        # One candidate a week can never fill BYSETPOS=2; the empty-streak
+        # cap must name itself instead of scanning 100,000 weeks.
+        r = run("2026-08-10T09:00",
+                "FREQ=WEEKLY;COUNT=6;BYMONTHDAY=15;BYSETPOS=2", tz="UTC")
+        self.assertEqual(r["meta"]["stop_reason"], "EMPTY_STREAK_CAP")
+        self.assertEqual(locals_of(r), ["2026-08-10"])
+
+    def test_sparse_leap_day_survives_empty_streak_cap(self):
+        # Legitimate sparse gap: Feb 29 every four years (daily scan).
+        r = run("2028-02-29T09:00",
+                "FREQ=DAILY;COUNT=3;BYMONTH=2;BYMONTHDAY=29", tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2028-02-29", "2032-02-29", "2036-02-29"])
 
 
 class TestFuzzer(unittest.TestCase):

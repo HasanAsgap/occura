@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Occura — recurrence expansion you can audit</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 52rem;
+         padding: 0 1rem; line-height: 1.55; color: #1a1a2e; background: #fafafa; }
+  h1 { margin-bottom: .2rem; } .lane { color: #555; margin-top: 0; }
+  pre { background: #14142b; color: #e8e8f0; padding: 1rem; border-radius: .5rem;
+        overflow-x: auto; font-size: .85rem; }
+  code { background: #ececf4; padding: .1rem .3rem; border-radius: .25rem; }
+  .card { background: #fff; border: 1px solid #ddd; border-radius: .5rem;
+          padding: 1rem 1.25rem; margin: 1rem 0; }
+</style>
+</head>
+<body>
+<h1>Occura</h1>
+<p class="lane">Code Olympics Winter Championship 2026 · Precision lane · HASAN ASGAP</p>
+<p>Most recurrence libraries answer <em>when</em> and stay silent about
+<em>why</em>: why a date vanished, what happened to the 02:30 alarm on
+spring-forward day, which of the two duplicated 01:30s you got. Occura
+expands a locked RFC&nbsp;5545 subset and emits a <strong>decision
+ledger</strong> — every candidate explained with a machine-readable
+reason.</p>
+
+<div class="card">
+<h2>The gap that does not exist</h2>
+<p>Daily 02:30 in New York across 2026-03-08, when 02:30 never happens:</p>
+<pre>$ python3 -m occura --dtstart 2026-03-06T02:30 --tz America/New_York \
+    --rrule 'FREQ=DAILY;COUNT=5' --ledger
+2026-03-08T03:30:00 -04:00 America/New_York  = 2026-03-08T07:30:00Z
+  [RULE_MATCH, DST_GAP_SHIFT_FORWARD]
+# decision ledger
+# 2026-03-08T02:30:00 shifted [RULE_MATCH, DST_GAP_SHIFT_FORWARD]
+  -&gt; 2026-03-08T07:30:00Z</pre>
+<p>Gap policy is yours to choose — <code>reject</code>,
+<code>shift_forward</code>, <code>shift_backward</code> — and it is named
+in the output, never guessed silently. Same for the autumn fold:
+<code>earlier</code>, <code>later</code> or <code>reject</code>.</p>
+</div>
+
+<div class="card">
+<h2>Hostile input fails loudly</h2>
+<pre>$ python3 -m occura --dtstart 2026-01-01T09:00 --tz UTC \
+    --rrule 'FREQ=DAILY;BYHOUR=9'
+error [UNSUPPORTED_TOKEN]: BYHOUR is outside Occura's locked subset</pre>
+<p>Anything outside the locked subset is rejected with a stable error
+code and exit status 2 — never approximated, never a traceback.</p>
+</div>
+
+<div class="card">
+<h2>Proof, one command</h2>
+<pre>python3 -m unittest discover -s tests -v</pre>
+<p>50 tests: RFC 5545 golden examples, a DST matrix (New York, Berlin,
+Lord Howe's 30-minute shift, Apia's skipped day, Kathmandu +05:45),
+hostile-input matrices with exact error codes, differential tests
+against a brute-force oracle, and a 10,000-case deterministic fuzzer.
+Python 3.9+ standard library only; nothing to install.</p>
+<p>Source, README and examples are in the repository. This page is a
+static summary; the CLI is the source of truth.</p>
+</div>
+</body>
+</html>

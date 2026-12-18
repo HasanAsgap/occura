@@ -1,0 +1,7 @@
+{
+  "dtstart": "2026-01-30T09:00",
+  "tz": "Asia/Jakarta",
+  "rrule": "FREQ=MONTHLY;BYDAY=-1FR;COUNT=6",
+  "exdates": ["2026-03-27T09:00"],
+  "rdates": ["2026-04-01T09:00"]
+}

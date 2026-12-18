@@ -1,0 +1,796 @@
+"""Occura core.
+
+Expands a deliberately locked subset of RFC 5545 recurrence rules and
+explains every decision it makes. Anything outside the subset is rejected
+loudly with a stable error code instead of being silently approximated.
+
+Locked subset
+-------------
+FREQ     DAILY | WEEKLY | MONTHLY | YEARLY   (required)
+INTERVAL positive integer                    (default 1)
+COUNT    positive integer                    (mutually exclusive with UNTIL)
+UNTIL    YYYYMMDD | YYYYMMDDTHHMMSS | YYYYMMDDTHHMMSSZ
+BYDAY    weekday list, optional ordinal prefix (MONTHLY/YEARLY only)
+BYMONTHDAY  month-day list, negative counts from month end
+BYMONTH  month list
+BYSETPOS positions within one period's candidate set
+WKST     week start weekday                  (default MO)
+
+Every occurrence carries the wall-clock time of DTSTART; there is no
+BYHOUR/BYMINUTE/BYSECOND in the subset. EXDATE/RDATE are local wall times
+in the same IANA zone as DTSTART.
+
+DST policy is explicit, never hidden:
+  gap  (spring forward, wall time does not exist):
+       reject | shift_forward | shift_backward
+  fold (fall back, wall time happens twice):
+       earlier | later | reject
+"""
+
+from __future__ import annotations
+
+import calendar
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+MAX_INPUT_CHARS = 4096
+MAX_OCCURRENCES = 10_000
+MAX_CANDIDATES = 200_000
+MAX_PERIODS = 100_000
+MAX_LIST_ITEMS = 366
+
+WEEKDAYS = {"MO": 0, "TU": 1, "WE": 2, "TH": 3, "FR": 4, "SA": 5, "SU": 6}
+FREQS = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
+KNOWN_KEYS = {
+    "FREQ", "INTERVAL", "COUNT", "UNTIL", "BYDAY", "BYMONTHDAY",
+    "BYMONTH", "BYSETPOS", "WKST",
+}
+# Real RFC 5545 tokens we deliberately do not support. Naming them lets the
+# error say "unsupported" instead of the misleading "unknown".
+UNSUPPORTED_KEYS = {
+    "BYHOUR", "BYMINUTE", "BYSECOND", "BYWEEKNO", "BYYEARDAY",
+    "BYEASTER", "BYMO", "BYTU", "BYWE", "BYTH", "BYFR", "BYSA", "BYSU",
+}
+GAP_POLICIES = ("reject", "shift_forward", "shift_backward")
+FOLD_POLICIES = ("earlier", "later", "reject")
+
+
+class OccuraError(ValueError):
+    """Input error with a stable machine-readable code."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+    def as_dict(self) -> dict:
+        return {"error": {"code": self.code, "message": self.message}}
+
+
+@dataclass(frozen=True)
+class ByDay:
+    weekday: int
+    ordinal: int | None  # None = every such weekday in the period
+
+
+@dataclass(frozen=True)
+class Rule:
+    freq: str
+    interval: int = 1
+    count: int | None = None
+    until: object = None  # date | datetime (naive local or aware UTC)
+    byday: tuple[ByDay, ...] = ()
+    bymonthday: tuple[int, ...] = ()
+    bymonth: tuple[int, ...] = ()
+    bysetpos: tuple[int, ...] = ()
+    wkst: int = 0
+
+
+@dataclass
+class LedgerEntry:
+    candidate_local: str
+    status: str  # included | excluded | shifted | rejected
+    reasons: list[str] = field(default_factory=list)
+    resolved_local: str | None = None
+    utc: str | None = None
+    offset: str | None = None
+
+    def as_dict(self) -> dict:
+        out = {
+            "candidate_local": self.candidate_local,
+            "status": self.status,
+            "reasons": list(self.reasons),
+        }
+        if self.resolved_local is not None:
+            out["resolved_local"] = self.resolved_local
+        if self.utc is not None:
+            out["utc"] = self.utc
+        if self.offset is not None:
+            out["utc_offset"] = self.offset
+        return out
+
+
+# --------------------------------------------------------------------------
+# Parsing (hostile-input boundary)
+# --------------------------------------------------------------------------
+
+_INT_RE = re.compile(r"^[+-]?\d+$")
+_BYDAY_RE = re.compile(r"^([+-]?\d{1,2})?(MO|TU|WE|TH|FR|SA|SU)$")
+
+
+def _fail(code: str, message: str) -> None:
+    raise OccuraError(code, message)
+
+
+def _parse_int(text: str, key: str, lo: int, hi: int) -> int:
+    if not _INT_RE.match(text):
+        _fail("BAD_INTEGER", f"{key} value {text!r} is not an integer")
+    value = int(text)
+    if not lo <= value <= hi:
+        _fail("OUT_OF_RANGE", f"{key} value {value} outside {lo}..{hi}")
+    return value
+
+
+def _parse_int_list(text: str, key: str, lo: int, hi: int,
+                    forbid_zero: bool = False) -> tuple[int, ...]:
+    parts = text.split(",")
+    if len(parts) > MAX_LIST_ITEMS:
+        _fail("INPUT_TOO_LARGE", f"{key} has more than {MAX_LIST_ITEMS} items")
+    values = []
+    for part in parts:
+        if part == "":
+            _fail("EMPTY_LIST_ITEM", f"{key} contains an empty item")
+        value = _parse_int(part, key, lo, hi)
+        if forbid_zero and value == 0:
+            _fail("OUT_OF_RANGE", f"{key} value 0 is not allowed")
+        values.append(value)
+    if len(set(values)) != len(values):
+        _fail("DUPLICATE_VALUE", f"{key} contains duplicate values")
+    return tuple(values)
+
+
+def _parse_until(text: str):
+    if re.fullmatch(r"\d{8}", text):
+        try:
+            return date(int(text[0:4]), int(text[4:6]), int(text[6:8]))
+        except ValueError:
+            _fail("BAD_DATE", f"UNTIL date {text!r} does not exist")
+    m = re.fullmatch(r"(\d{8})T(\d{6})(Z)?", text)
+    if not m:
+        _fail("BAD_UNTIL", "UNTIL must be YYYYMMDD, YYYYMMDDTHHMMSS or "
+                           "YYYYMMDDTHHMMSSZ")
+    d, t = m.group(1), m.group(2)
+    try:
+        naive = datetime(int(d[0:4]), int(d[4:6]), int(d[6:8]),
+                         int(t[0:2]), int(t[2:4]), int(t[4:6]))
+    except ValueError:
+        _fail("BAD_DATE", f"UNTIL datetime {text!r} does not exist")
+    if m.group(3):
+        return naive.replace(tzinfo=timezone.utc)
+    return naive
+
+
+def parse_rrule(text) -> Rule:
+    """Parse an RRULE value string into a Rule, or raise OccuraError."""
+    if not isinstance(text, str):
+        _fail("BAD_TYPE", "rrule must be a string")
+    if len(text) > MAX_INPUT_CHARS:
+        _fail("INPUT_TOO_LARGE", f"rrule longer than {MAX_INPUT_CHARS} chars")
+    if text.strip() == "":
+        _fail("EMPTY_RULE", "rrule is empty")
+    if text != text.strip() or " " in text or "\t" in text:
+        _fail("WHITESPACE", "rrule must not contain whitespace")
+    if not text.isascii():
+        _fail("NON_ASCII", "rrule must be plain ASCII")
+    if text.upper().startswith("RRULE:"):
+        text = text[6:]
+        if text == "":
+            _fail("EMPTY_RULE", "rrule is empty after RRULE: prefix")
+
+    raw: dict[str, str] = {}
+    for part in text.split(";"):
+        if part == "":
+            _fail("EMPTY_PART", "rrule contains an empty ;-separated part")
+        if part.count("=") != 1:
+            _fail("BAD_PART", f"rrule part {part!r} is not KEY=VALUE")
+        key, value = part.split("=")
+        if key == "" or value == "":
+            _fail("BAD_PART", f"rrule part {part!r} has an empty key or value")
+        if key != key.upper():
+            _fail("LOWERCASE_KEY", f"rrule key {key!r} must be uppercase")
+        if key in raw:
+            _fail("DUPLICATE_KEY", f"rrule key {key} appears twice")
+        if key in UNSUPPORTED_KEYS:
+            _fail("UNSUPPORTED_TOKEN",
+                  f"{key} is outside Occura's locked subset")
+        if key not in KNOWN_KEYS:
+            _fail("UNKNOWN_KEY", f"unknown rrule key {key!r}")
+        raw[key] = value
+
+    if "FREQ" not in raw:
+        _fail("MISSING_FREQ", "rrule must contain FREQ")
+    freq = raw["FREQ"]
+    if freq not in FREQS:
+        _fail("UNSUPPORTED_FREQ",
+              f"FREQ={freq} is outside the subset (DAILY/WEEKLY/MONTHLY/YEARLY)")
+    if "COUNT" in raw and "UNTIL" in raw:
+        _fail("COUNT_AND_UNTIL", "COUNT and UNTIL must not both appear")
+
+    interval = (_parse_int(raw["INTERVAL"], "INTERVAL", 1, 10_000)
+                if "INTERVAL" in raw else 1)
+    count = (_parse_int(raw["COUNT"], "COUNT", 1, MAX_OCCURRENCES)
+             if "COUNT" in raw else None)
+    until = _parse_until(raw["UNTIL"]) if "UNTIL" in raw else None
+    bymonth = (_parse_int_list(raw["BYMONTH"], "BYMONTH", 1, 12)
+               if "BYMONTH" in raw else ())
+    bymonthday = (_parse_int_list(raw["BYMONTHDAY"], "BYMONTHDAY", -31, 31,
+                                  forbid_zero=True)
+                  if "BYMONTHDAY" in raw else ())
+    bysetpos = (_parse_int_list(raw["BYSETPOS"], "BYSETPOS", -366, 366,
+                                forbid_zero=True)
+                if "BYSETPOS" in raw else ())
+
+    byday: list[ByDay] = []
+    if "BYDAY" in raw:
+        parts = raw["BYDAY"].split(",")
+        if len(parts) > MAX_LIST_ITEMS:
+            _fail("INPUT_TOO_LARGE", "BYDAY has too many items")
+        seen = set()
+        for part in parts:
+            m = _BYDAY_RE.match(part)
+            if not m:
+                _fail("BAD_BYDAY", f"BYDAY item {part!r} is not [ordinal]WD")
+            ordinal = int(m.group(1)) if m.group(1) else None
+            if ordinal == 0 or (ordinal is not None and abs(ordinal) > 53):
+                _fail("OUT_OF_RANGE", f"BYDAY ordinal {ordinal} outside -53..53")
+            if ordinal is not None and freq in ("DAILY", "WEEKLY"):
+                _fail("ORDINAL_BYDAY_FREQ",
+                      "ordinal BYDAY (e.g. 2TU) needs FREQ=MONTHLY or YEARLY")
+            item = ByDay(WEEKDAYS[m.group(2)], ordinal)
+            if item in seen:
+                _fail("DUPLICATE_VALUE", f"BYDAY item {part!r} is duplicated")
+            seen.add(item)
+            byday.append(item)
+
+    wkst = 0
+    if "WKST" in raw:
+        if raw["WKST"] not in WEEKDAYS:
+            _fail("BAD_WKST", f"WKST {raw['WKST']!r} is not a weekday MO..SU")
+        wkst = WEEKDAYS[raw["WKST"]]
+
+    return Rule(freq=freq, interval=interval, count=count, until=until,
+                byday=tuple(byday), bymonthday=bymonthday, bymonth=bymonth,
+                bysetpos=bysetpos, wkst=wkst)
+
+
+def _parse_local_datetime(text, field_name: str) -> datetime:
+    if not isinstance(text, str):
+        _fail("BAD_TYPE", f"{field_name} must be a string")
+    if len(text) > 64:
+        _fail("INPUT_TOO_LARGE", f"{field_name} is too long")
+    # Accept YYYY-MM-DDTHH:MM[:SS] only: no offsets, no Z, no space.
+    m = re.fullmatch(
+        r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?", text)
+    if not m:
+        _fail("BAD_DATETIME",
+              f"{field_name} must be YYYY-MM-DDTHH:MM[:SS] local wall time")
+    try:
+        return datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                        int(m.group(4)), int(m.group(5)),
+                        int(m.group(6) or 0))
+    except ValueError:
+        _fail("BAD_DATE", f"{field_name} {text!r} does not exist")
+
+
+def _load_zone(name) -> ZoneInfo:
+    if not isinstance(name, str) or name == "" or len(name) > 128:
+        _fail("BAD_TIMEZONE", "tz must be an IANA zone name such as Europe/Berlin")
+    if name.startswith(("/", ".")) or ".." in name or "\\" in name:
+        _fail("BAD_TIMEZONE", f"tz {name!r} is not an IANA zone name")
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, KeyError):
+        _fail("UNKNOWN_TIMEZONE", f"unknown IANA time zone {name!r}")
+
+
+# --------------------------------------------------------------------------
+# DST resolution: classify a wall time as normal / gap / fold by round-trip.
+# --------------------------------------------------------------------------
+
+def _classify(naive: datetime, zone: ZoneInfo):
+    """Return (kind, earlier_utc, later_utc).
+
+    kind is 'normal', 'gap' or 'fold'. For normal, both instants are equal.
+    For fold, earlier/later are the two real instants. For gap, they are
+    the instants the two fold interpretations would map to (neither of
+    which round-trips back to the requested wall time).
+    """
+    instants = []
+    for fold in (0, 1):
+        aware = naive.replace(tzinfo=zone, fold=fold)
+        instants.append(aware.astimezone(timezone.utc))
+    round_trips = [
+        instant.astimezone(zone).replace(tzinfo=None) == naive
+        for instant in instants
+    ]
+    if all(round_trips):
+        if instants[0] == instants[1]:
+            return "normal", instants[0], instants[1]
+        return "fold", min(instants), max(instants)
+    if not any(round_trips):
+        return "gap", min(instants), max(instants)
+    # One side round-trips: treat as normal with that instant.
+    good = instants[0] if round_trips[0] else instants[1]
+    return "normal", good, good
+
+
+def _resolve(naive: datetime, zone: ZoneInfo, gap: str, fold: str):
+    """Resolve one wall time. Returns (status, reasons, aware_local, utc).
+
+    status: included | shifted | rejected. aware/utc are None if rejected.
+    """
+    kind, earlier, later = _classify(naive, zone)
+    if kind == "normal":
+        return "included", ["WALL_TIME_NORMAL"], earlier.astimezone(zone), earlier
+    if kind == "fold":
+        if fold == "reject":
+            return "rejected", ["DST_FOLD_REJECTED"], None, None
+        chosen = earlier if fold == "earlier" else later
+        return ("included", [f"DST_FOLD_{fold.upper()}"],
+                chosen.astimezone(zone), chosen)
+    # gap
+    if gap == "reject":
+        return "rejected", ["DST_GAP_REJECTED"], None, None
+    # The gap length is the offset jump; shifting the wall time by it lands
+    # on the first valid wall time on the requested side.
+    jump = later - earlier
+    if gap == "shift_forward":
+        shifted = naive + jump
+        _, utc, _ = _classify(shifted, zone)
+        return ("shifted", ["DST_GAP_SHIFT_FORWARD"],
+                utc.astimezone(zone), utc)
+    shifted = naive - jump
+    _, _, utc = _classify(shifted, zone)
+    return ("shifted", ["DST_GAP_SHIFT_BACKWARD"],
+            utc.astimezone(zone), utc)
+
+
+# --------------------------------------------------------------------------
+# Candidate generation per period
+# --------------------------------------------------------------------------
+
+def _month_days(year: int, month: int) -> int:
+    return calendar.monthrange(year, month)[1]
+
+
+def _dates_from_bymonthday(year: int, month: int, monthdays, ledger_notes):
+    out = []
+    last = _month_days(year, month)
+    for md in monthdays:
+        day = md if md > 0 else last + md + 1
+        if 1 <= day <= last:
+            out.append(date(year, month, day))
+        else:
+            ledger_notes.append(
+                f"{year:04d}-{month:02d}-{abs(md):02d} does not exist "
+                f"(month has {last} days); skipped")
+    return out
+
+
+def _dates_from_byday_in_month(year: int, month: int, byday):
+    out = []
+    last = _month_days(year, month)
+    for item in byday:
+        matches = [d for d in range(1, last + 1)
+                   if date(year, month, d).weekday() == item.weekday]
+        if item.ordinal is None:
+            out.extend(date(year, month, d) for d in matches)
+        elif 0 < item.ordinal <= len(matches):
+            out.append(date(year, month, matches[item.ordinal - 1]))
+        elif item.ordinal < 0 and abs(item.ordinal) <= len(matches):
+            out.append(date(year, month, matches[item.ordinal]))
+        # An ordinal that does not occur this month yields nothing; that is
+        # normal RFC behaviour, not an error.
+    return out
+
+
+def _month_candidates(year: int, month: int, rule: Rule, default_day: int,
+                      notes) -> list[date]:
+    has_md = bool(rule.bymonthday)
+    has_bd = bool(rule.byday)
+    if has_md and has_bd:
+        # RFC 5545 Friday-the-13th rule: both present means intersection.
+        md_dates = set(_dates_from_bymonthday(year, month,
+                                              rule.bymonthday, notes))
+        bd_dates = set(_dates_from_byday_in_month(year, month, rule.byday))
+        return sorted(md_dates & bd_dates)
+    if has_md:
+        return sorted(set(_dates_from_bymonthday(
+            year, month, rule.bymonthday, notes)))
+    if has_bd:
+        return sorted(set(_dates_from_byday_in_month(year, month, rule.byday)))
+    if default_day <= _month_days(year, month):
+        return [date(year, month, default_day)]
+    notes.append(f"{year:04d}-{month:02d}-{default_day:02d} does not exist; "
+                 "skipped")
+    return []
+
+
+def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
+    months = rule.bymonth or tuple(range(1, 13))
+    has_md = bool(rule.bymonthday)
+    has_bd = bool(rule.byday)
+    ordinal_bd = [b for b in rule.byday if b.ordinal is not None]
+
+    if not has_md and not has_bd:
+        # Plain yearly anniversary of DTSTART (optionally month-filtered).
+        if rule.bymonth and start.month not in rule.bymonth:
+            return []
+        if start.day <= _month_days(year, start.month):
+            return [date(year, start.month, start.day)]
+        notes.append(f"{year:04d}-{start.month:02d}-{start.day:02d} does "
+                     "not exist (leap day in a common year); skipped")
+        return []
+
+    if ordinal_bd and not rule.bymonth and not has_md:
+        # Ordinal BYDAY without BYMONTH counts within the whole year.
+        out = []
+        plain = [b for b in rule.byday if b.ordinal is None]
+        for item in ordinal_bd:
+            matches = []
+            day = date(year, 1, 1)
+            day += timedelta(days=(item.weekday - day.weekday()) % 7)
+            while day.year == year:
+                matches.append(day)
+                day += timedelta(days=7)
+            if 0 < item.ordinal <= len(matches):
+                out.append(matches[item.ordinal - 1])
+            elif item.ordinal < 0 and abs(item.ordinal) <= len(matches):
+                out.append(matches[item.ordinal])
+        for item in plain:
+            day = date(year, 1, 1)
+            day += timedelta(days=(item.weekday - day.weekday()) % 7)
+            while day.year == year:
+                out.append(day)
+                day += timedelta(days=7)
+        return sorted(set(out))
+
+    out: list[date] = []
+    for month in months:
+        out.extend(_month_candidates(year, month, rule, start.day, notes)
+                   if (has_md or has_bd) else [])
+    return sorted(set(out))
+
+
+def _apply_bysetpos(candidates: list[date], bysetpos, notes) -> list[date]:
+    if not bysetpos:
+        return candidates
+    picked = []
+    for pos in bysetpos:
+        index = pos - 1 if pos > 0 else len(candidates) + pos
+        if 0 <= index < len(candidates):
+            picked.append(candidates[index])
+        else:
+            notes.append(f"BYSETPOS={pos} has no candidate in this period "
+                         f"({len(candidates)} available); skipped")
+    return sorted(set(picked))
+
+
+def _period_candidates(rule: Rule, start: datetime, index: int, notes):
+    """Candidate dates for period `index` (0-based), or None when the
+    period start is beyond any plausible bound (year overflow)."""
+    start_date = start.date()
+    try:
+        if rule.freq == "DAILY":
+            day = start_date + timedelta(days=index * rule.interval)
+            if rule.bymonth and day.month not in rule.bymonth:
+                return []
+            if rule.bymonthday:
+                last = _month_days(day.year, day.month)
+                wanted = {md if md > 0 else last + md + 1
+                          for md in rule.bymonthday}
+                if day.day not in wanted:
+                    return []
+            if rule.byday and day.weekday() not in {b.weekday
+                                                   for b in rule.byday}:
+                return []
+            return _apply_bysetpos([day], rule.bysetpos, notes)
+
+        if rule.freq == "WEEKLY":
+            # Anchor: the WKST-starting week that contains DTSTART.
+            offset = (start_date.weekday() - rule.wkst) % 7
+            week_start = start_date - timedelta(days=offset)
+            week_start += timedelta(weeks=index * rule.interval)
+            weekdays = ({b.weekday for b in rule.byday}
+                        if rule.byday else {start_date.weekday()})
+            days = []
+            for wd in sorted(weekdays):
+                day = week_start + timedelta(days=(wd - rule.wkst) % 7)
+                if rule.bymonth and day.month not in rule.bymonth:
+                    continue
+                if rule.bymonthday:
+                    last = _month_days(day.year, day.month)
+                    wanted = {md if md > 0 else last + md + 1
+                              for md in rule.bymonthday}
+                    if day.day not in wanted:
+                        continue
+                days.append(day)
+            return _apply_bysetpos(sorted(days), rule.bysetpos, notes)
+
+        if rule.freq == "MONTHLY":
+            total = (start.year * 12 + (start.month - 1)
+                     + index * rule.interval)
+            year, month = divmod(total, 12)
+            month += 1
+            if year > 9999:
+                return None
+            if rule.bymonth and month not in rule.bymonth:
+                return []
+            days = _month_candidates(year, month, rule, start.day, notes)
+            return _apply_bysetpos(days, rule.bysetpos, notes)
+
+        # YEARLY
+        year = start.year + index * rule.interval
+        if year > 9999:
+            return None
+        days = _year_candidates(year, rule, start_date, notes)
+        return _apply_bysetpos(days, rule.bysetpos, notes)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _until_reached(rule: Rule, naive: datetime, utc: datetime | None) -> bool:
+    """True when a candidate is strictly past UNTIL (UNTIL is inclusive)."""
+    until = rule.until
+    if until is None:
+        return False
+    if isinstance(until, datetime) and until.tzinfo is not None:
+        # UTC UNTIL compares instants; a gap/fold-rejected candidate has no
+        # instant, so compare its earlier interpretation conservatively.
+        return utc is not None and utc > until
+    if isinstance(until, datetime):
+        return naive > until
+    return naive.date() > until  # date UNTIL: whole local day included
+
+
+# --------------------------------------------------------------------------
+# Public expansion
+# --------------------------------------------------------------------------
+
+def expand(spec) -> dict:
+    """Expand one recurrence spec. Returns occurrences plus the ledger.
+
+    spec keys: dtstart (local ISO), tz (IANA), rrule (string),
+    exdates / rdates (lists of local ISO), gap, fold, limit.
+    Raises OccuraError on any hostile or out-of-subset input.
+    """
+    if not isinstance(spec, dict):
+        _fail("BAD_TYPE", "spec must be a JSON object")
+    allowed = {"dtstart", "tz", "rrule", "exdates", "rdates",
+               "gap", "fold", "limit"}
+    unknown = set(spec) - allowed
+    if unknown:
+        _fail("UNKNOWN_FIELD", f"unknown spec field(s): {sorted(unknown)}")
+    for required in ("dtstart", "tz", "rrule"):
+        if required not in spec:
+            _fail("MISSING_FIELD", f"spec must contain {required!r}")
+
+    start = _parse_local_datetime(spec["dtstart"], "dtstart")
+    zone = _load_zone(spec["tz"])
+    rule = parse_rrule(spec["rrule"])
+
+    gap = spec.get("gap", "shift_forward")
+    fold = spec.get("fold", "earlier")
+    if gap not in GAP_POLICIES:
+        _fail("BAD_POLICY", f"gap must be one of {GAP_POLICIES}")
+    if fold not in FOLD_POLICIES:
+        _fail("BAD_POLICY", f"fold must be one of {FOLD_POLICIES}")
+
+    limit = spec.get("limit", 100)
+    if isinstance(limit, bool) or not isinstance(limit, int):
+        _fail("BAD_TYPE", "limit must be an integer")
+    if not 1 <= limit <= MAX_OCCURRENCES:
+        _fail("OUT_OF_RANGE", f"limit outside 1..{MAX_OCCURRENCES}")
+
+    def _date_list(name):
+        value = spec.get(name, [])
+        if not isinstance(value, list) or len(value) > MAX_LIST_ITEMS:
+            _fail("BAD_TYPE", f"{name} must be a list of at most "
+                              f"{MAX_LIST_ITEMS} local datetimes")
+        parsed = [_parse_local_datetime(item, name) for item in value]
+        if len(set(parsed)) != len(parsed):
+            _fail("DUPLICATE_VALUE", f"{name} contains duplicates")
+        return parsed
+
+    exdates = set(_date_list("exdates"))
+    rdates = _date_list("rdates")
+
+    ledger: list[LedgerEntry] = []
+    notes: list[str] = []
+    occurrences: list[dict] = []
+    seen_instants: set[datetime] = set()
+
+    generated = 0          # candidates the rule produced (COUNT budget)
+    scanned = 0
+    exhausted = False
+    stop_reason = None
+
+    def record(naive: datetime, source_reasons: list[str]) -> bool:
+        """Resolve + ledger one candidate. Returns False to stop scanning
+        because UNTIL was passed."""
+        status, reasons, aware, utc = _resolve(naive, zone, gap, fold)
+        entry = LedgerEntry(
+            candidate_local=naive.isoformat(),
+            status=status,
+            reasons=source_reasons + reasons,
+        )
+        if _until_reached(rule, naive, utc):
+            entry.status = "excluded"
+            entry.reasons = source_reasons + ["PAST_UNTIL"]
+            ledger.append(entry)
+            return False
+        if naive in exdates:
+            entry.status = "excluded"
+            entry.reasons = source_reasons + ["EXDATE_REMOVED"]
+            ledger.append(entry)
+            return True
+        if utc is not None and utc in seen_instants:
+            entry.status = "excluded"
+            entry.reasons = source_reasons + ["DUPLICATE_INSTANT"]
+            entry.utc = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+            ledger.append(entry)
+            return True
+        if aware is not None and utc is not None:
+            seen_instants.add(utc)
+            entry.resolved_local = aware.replace(tzinfo=None).isoformat()
+            entry.utc = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+            offset = aware.utcoffset()
+            entry.offset = _format_offset(offset)
+            occurrences.append({
+                "local": entry.resolved_local,
+                "utc": entry.utc,
+                "utc_offset": entry.offset,
+                "tz": spec["tz"],
+                "reasons": list(entry.reasons),
+            })
+        ledger.append(entry)
+        return True
+
+    # DTSTART is always the first generated instance (RFC 5545 3.8.5.2),
+    # even when it does not itself match the rule; the ledger says so.
+    wall_time: time = start.time()
+    dtstart_matched = False
+    index = 0
+    while True:
+        if index >= MAX_PERIODS:
+            stop_reason = "PERIOD_CAP"
+            break
+        period_notes: list[str] = []
+        candidates = _period_candidates(rule, start, index, period_notes)
+        notes.extend(period_notes)
+        if candidates is None:
+            exhausted = True
+            stop_reason = "YEAR_OVERFLOW"
+            break
+        stop = False
+        for day in candidates:
+            naive = datetime.combine(day, wall_time)
+            scanned += 1
+            if scanned > MAX_CANDIDATES:
+                stop_reason = "CANDIDATE_CAP"
+                stop = True
+                break
+            if naive < start:
+                ledger.append(LedgerEntry(
+                    candidate_local=naive.isoformat(), status="excluded",
+                    reasons=["BEFORE_DTSTART"]))
+                continue
+            if rule.count is not None and generated >= rule.count:
+                stop = True
+                exhausted = True
+                stop_reason = "COUNT_REACHED"
+                break
+            generated += 1
+            if naive == start:
+                dtstart_matched = True
+                reasons = ["DTSTART", "RULE_MATCH"]
+            else:
+                reasons = ["RULE_MATCH"]
+            if not record(naive, reasons):
+                stop = True
+                exhausted = True
+                stop_reason = "UNTIL_REACHED"
+                break
+            if len(occurrences) >= limit and rule.count is None \
+                    and rule.until is None:
+                # Unbounded rule: limit is the only brake.
+                stop = True
+                stop_reason = "LIMIT_REACHED"
+                break
+        if stop:
+            break
+        if rule.count is not None and generated >= rule.count:
+            exhausted = True
+            stop_reason = "COUNT_REACHED"
+            break
+        if len(occurrences) >= limit and rule.count is None \
+                and rule.until is None:
+            stop_reason = "LIMIT_REACHED"
+            break
+        index += 1
+        # Safety: a rule that can never match (e.g. Feb 30 yearly) must
+        # still terminate. Period cap above bounds it; also stop when the
+        # period start is far past UNTIL.
+        if rule.until is not None and index > 0:
+            probe_notes: list[str] = []
+            probe = _period_candidates(rule, start, index, probe_notes)
+            if probe is None:
+                exhausted = True
+                stop_reason = "YEAR_OVERFLOW"
+                break
+
+    if not dtstart_matched:
+        # Insert DTSTART at the head; it consumes one COUNT slot, so if the
+        # rule already generated COUNT occurrences the last one is dropped
+        # and the ledger explains why.
+        if rule.count is not None and generated >= rule.count and occurrences:
+            dropped = occurrences.pop()
+            seen_instants.discard(
+                datetime.strptime(dropped["utc"], "%Y-%m-%dT%H:%M:%SZ")
+                .replace(tzinfo=timezone.utc))
+            for entry in reversed(ledger):
+                if entry.utc == dropped["utc"] and entry.status in (
+                        "included", "shifted"):
+                    entry.status = "excluded"
+                    entry.reasons = entry.reasons + [
+                        "COUNT_CONSUMED_BY_DTSTART"]
+                    break
+        head_occurrences = occurrences
+        occurrences = []
+        saved_seen = set(seen_instants)
+        seen_instants.clear()
+        before = len(ledger)
+        record(start, ["DTSTART", "DTSTART_NOT_MATCHING_RULE"])
+        dtstart_entry = ledger.pop(before) if len(ledger) > before else None
+        occurrences = occurrences + head_occurrences
+        seen_instants.update(saved_seen)
+        if dtstart_entry is not None:
+            ledger.insert(0, dtstart_entry)
+        generated += 1
+
+    # RDATEs join the set after the rule; they do not consume COUNT.
+    for naive in sorted(rdates):
+        record(naive, ["RDATE"])
+
+    occurrences.sort(key=lambda item: item["utc"])
+    truncated = False
+    if len(occurrences) > limit:
+        occurrences = occurrences[:limit]
+        truncated = True
+
+    return {
+        "occurrences": occurrences,
+        "ledger": [entry.as_dict() for entry in ledger],
+        "notes": notes,
+        "meta": {
+            "tz": spec["tz"],
+            "gap_policy": gap,
+            "fold_policy": fold,
+            "generated_by_rule": generated,
+            "returned": len(occurrences),
+            "exhausted": exhausted,
+            "stop_reason": stop_reason,
+            "truncated_to_limit": truncated,
+        },
+    }
+
+
+def _format_offset(offset: timedelta | None) -> str:
+    if offset is None:
+        return "+00:00"
+    total = int(offset.total_seconds())
+    sign = "+" if total >= 0 else "-"
+    total = abs(total)
+    return f"{sign}{total // 3600:02d}:{(total % 3600) // 60:02d}"

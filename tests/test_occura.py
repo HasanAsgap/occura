@@ -1,0 +1,472 @@
+"""Occura test suite: golden cases, DST matrix, hostile input, properties.
+
+Run everything with one command from the repository root:
+
+    python3 -m unittest discover -s tests -v
+
+Expected values below are derived by hand from RFC 5545 examples and from
+published IANA transition facts, never copied from the program's output.
+"""
+
+import random
+import string
+import unittest
+from datetime import date, timedelta
+
+from occura import OccuraError, expand, parse_rrule
+
+
+def run(dtstart, rrule, tz="Asia/Jakarta", **extra):
+    spec = {"dtstart": dtstart, "tz": tz, "rrule": rrule}
+    spec.update(extra)
+    return expand(spec)
+
+
+def locals_of(result):
+    return [o["local"][:10] for o in result["occurrences"]]
+
+
+def utcs_of(result):
+    return [o["utc"] for o in result["occurrences"]]
+
+
+class TestGoldenRfc(unittest.TestCase):
+    """Examples adapted from RFC 5545 section 3.8.5.3."""
+
+    def test_daily_count_10(self):
+        r = run("1997-09-02T09:00", "FREQ=DAILY;COUNT=10", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "1997-09-02", "1997-09-03", "1997-09-04", "1997-09-05",
+            "1997-09-06", "1997-09-07", "1997-09-08", "1997-09-09",
+            "1997-09-10", "1997-09-11"])
+
+    def test_daily_until_date_inclusive(self):
+        r = run("1997-09-02T09:00", "FREQ=DAILY;UNTIL=19971224", tz="UTC",
+                limit=200)
+        self.assertEqual(len(r["occurrences"]), 114)
+        self.assertEqual(locals_of(r)[-1], "1997-12-24")
+
+    def test_every_other_day(self):
+        r = run("1997-09-02T09:00", "FREQ=DAILY;INTERVAL=2;COUNT=5", tz="UTC")
+        self.assertEqual(locals_of(r), ["1997-09-02", "1997-09-04",
+                                        "1997-09-06", "1997-09-08",
+                                        "1997-09-10"])
+
+    def test_weekly_count_10(self):
+        r = run("1997-09-02T09:00", "FREQ=WEEKLY;COUNT=10", tz="UTC")
+        self.assertEqual(locals_of(r)[:3],
+                         ["1997-09-02", "1997-09-09", "1997-09-16"])
+        self.assertEqual(locals_of(r)[-1], "1997-11-04")
+
+    def test_every_other_week_tu_th(self):
+        # RFC: DTSTART Tue 1997-09-02, FREQ=WEEKLY;INTERVAL=2;COUNT=8;BYDAY=TU,TH
+        r = run("1997-09-02T09:00",
+                "FREQ=WEEKLY;INTERVAL=2;COUNT=8;BYDAY=TU,TH", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "1997-09-02", "1997-09-04", "1997-09-16", "1997-09-18",
+            "1997-09-30", "1997-10-02", "1997-10-14", "1997-10-16"])
+
+    def test_monthly_first_friday(self):
+        r = run("1997-09-05T09:00", "FREQ=MONTHLY;COUNT=5;BYDAY=1FR",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["1997-09-05", "1997-10-03",
+                                        "1997-11-07", "1997-12-05",
+                                        "1998-01-02"])
+
+    def test_monthly_last_friday(self):
+        r = run("1997-09-26T09:00", "FREQ=MONTHLY;COUNT=5;BYDAY=-1FR",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["1997-09-26", "1997-10-31",
+                                        "1997-11-28", "1997-12-26",
+                                        "1998-01-30"])
+
+    def test_monthly_last_day(self):
+        r = run("1997-09-30T09:00", "FREQ=MONTHLY;COUNT=5;BYMONTHDAY=-1",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["1997-09-30", "1997-10-31",
+                                        "1997-11-30", "1997-12-31",
+                                        "1998-01-31"])
+
+    def test_friday_the_thirteenth_intersection(self):
+        # BYDAY + BYMONTHDAY in MONTHLY is an intersection (RFC note).
+        r = run("2026-02-13T09:00",
+                "FREQ=MONTHLY;BYDAY=FR;BYMONTHDAY=13;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-02-13", "2026-03-13", "2026-11-13"])
+
+    def test_bysetpos_last_weekday_of_month(self):
+        r = run("2026-01-30T09:00",
+                "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-30", "2026-02-27",
+                                        "2026-03-31", "2026-04-30"])
+
+    def test_yearly_byday_ordinal_within_year(self):
+        # 20th Monday of 2026 is 18 May; of 2027 is 17 May.
+        r = run("2026-05-18T09:00", "FREQ=YEARLY;BYDAY=20MO;COUNT=2",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-05-18", "2027-05-17"])
+
+    def test_yearly_bymonth_byday(self):
+        r = run("2026-01-05T09:00",
+                "FREQ=YEARLY;BYMONTH=1;BYDAY=1MO;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-01-05", "2027-01-04", "2028-01-03"])
+
+    def test_leap_day_yearly_skips_common_years(self):
+        r = run("2024-02-29T09:00", "FREQ=YEARLY;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2024-02-29", "2028-02-29", "2032-02-29"])
+        self.assertTrue(any("does not exist" in n for n in r["notes"]))
+
+    def test_monthly_31st_skips_short_months(self):
+        r = run("2026-01-31T09:00", "FREQ=MONTHLY;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-31", "2026-03-31",
+                                        "2026-05-31", "2026-07-31"])
+
+    def test_until_utc_instant(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY;UNTIL=20260103T020000Z",
+                tz="Asia/Jakarta")
+        # 09:00 Jakarta = 02:00Z, so Jan 3 is exactly UNTIL: included.
+        self.assertEqual(locals_of(r),
+                         ["2026-01-01", "2026-01-02", "2026-01-03"])
+
+    def test_wkst_changes_weekly_interval_anchor(self):
+        # DTSTART Sunday 2026-01-04. With WKST=SU the week starts that
+        # Sunday; every 2 weeks BYDAY=MO gives Jan 5, Jan 19...
+        r = run("2026-01-04T09:00",
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;WKST=SU;COUNT=3", tz="UTC")
+        # DTSTART itself is always first, then the Mondays.
+        self.assertEqual(locals_of(r),
+                         ["2026-01-04", "2026-01-05", "2026-01-19"])
+
+
+class TestDstPolicies(unittest.TestCase):
+    NY = "America/New_York"
+
+    def test_spring_forward_gap_shift_forward(self):
+        r = run("2026-03-06T02:30", "FREQ=DAILY;COUNT=5", tz=self.NY)
+        self.assertIn("2026-03-08T07:30:00Z", utcs_of(r))
+        gap = [e for e in r["ledger"]
+               if e["candidate_local"].startswith("2026-03-08")][0]
+        self.assertEqual(gap["status"], "shifted")
+        self.assertIn("DST_GAP_SHIFT_FORWARD", gap["reasons"])
+        self.assertEqual(gap["resolved_local"], "2026-03-08T03:30:00")
+
+    def test_spring_forward_gap_shift_backward(self):
+        r = run("2026-03-06T02:30", "FREQ=DAILY;COUNT=5", tz=self.NY,
+                gap="shift_backward")
+        gap = [e for e in r["ledger"]
+               if e["candidate_local"].startswith("2026-03-08")][0]
+        self.assertEqual(gap["resolved_local"], "2026-03-08T01:30:00")
+        self.assertEqual(gap["utc"], "2026-03-08T06:30:00Z")
+
+    def test_spring_forward_gap_reject(self):
+        r = run("2026-03-06T02:30", "FREQ=DAILY;COUNT=5", tz=self.NY,
+                gap="reject")
+        self.assertEqual(len(r["occurrences"]), 4)
+        gap = [e for e in r["ledger"]
+               if e["candidate_local"].startswith("2026-03-08")][0]
+        self.assertEqual(gap["status"], "rejected")
+
+    def test_fall_back_fold_earlier_and_later(self):
+        early = run("2026-10-30T01:30", "FREQ=DAILY;COUNT=4", tz=self.NY,
+                    fold="earlier")
+        late = run("2026-10-30T01:30", "FREQ=DAILY;COUNT=4", tz=self.NY,
+                   fold="later")
+        self.assertIn("2026-11-01T05:30:00Z", utcs_of(early))  # EDT -04
+        self.assertIn("2026-11-01T06:30:00Z", utcs_of(late))   # EST -05
+
+    def test_fall_back_fold_reject(self):
+        r = run("2026-10-30T01:30", "FREQ=DAILY;COUNT=4", tz=self.NY,
+                fold="reject")
+        self.assertEqual(len(r["occurrences"]), 3)
+
+    def test_lord_howe_half_hour_dst(self):
+        # Australia/Lord_Howe shifts only 30 minutes: 2026-10-04 02:00
+        # becomes 02:30. A 02:15 wall time is inside the gap.
+        r = run("2026-10-03T02:15", "FREQ=DAILY;COUNT=3",
+                tz="Australia/Lord_Howe")
+        gap = [e for e in r["ledger"]
+               if e["candidate_local"].startswith("2026-10-04")][0]
+        self.assertEqual(gap["status"], "shifted")
+        self.assertEqual(gap["resolved_local"], "2026-10-04T02:45:00")
+
+    def test_apia_skipped_day_2011(self):
+        # Pacific/Apia skipped 2011-12-30 entirely (UTC-10 -> UTC+14).
+        r = run("2011-12-29T10:00", "FREQ=DAILY;COUNT=4",
+                tz="Pacific/Apia", gap="reject")
+        self.assertEqual(locals_of(r),
+                         ["2011-12-29", "2011-12-31", "2012-01-01"])
+        skipped = [e for e in r["ledger"]
+                   if e["candidate_local"].startswith("2011-12-30")][0]
+        self.assertEqual(skipped["status"], "rejected")
+
+    def test_kathmandu_quarter_offset(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=1",
+                tz="Asia/Kathmandu")
+        self.assertEqual(r["occurrences"][0]["utc_offset"], "+05:45")
+        self.assertEqual(r["occurrences"][0]["utc"], "2026-01-01T03:15:00Z")
+
+    def test_berlin_gap(self):
+        # Europe/Berlin 2026-03-29 02:00 -> 03:00.
+        r = run("2026-03-28T02:30", "FREQ=DAILY;COUNT=3",
+                tz="Europe/Berlin")
+        self.assertIn("2026-03-29T01:30:00Z", utcs_of(r))
+
+
+class TestExdateRdateDtstart(unittest.TestCase):
+    def test_exdate_removes_but_consumes_count(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=5",
+                exdates=["2026-01-03T09:00"])
+        self.assertEqual(locals_of(r), ["2026-01-01", "2026-01-02",
+                                        "2026-01-04", "2026-01-05"])
+        removed = [e for e in r["ledger"] if "EXDATE_REMOVED" in e["reasons"]]
+        self.assertEqual(len(removed), 1)
+
+    def test_rdate_adds_without_consuming_count(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=2",
+                rdates=["2026-02-14T09:00"])
+        self.assertEqual(locals_of(r),
+                         ["2026-01-01", "2026-01-02", "2026-02-14"])
+
+    def test_rdate_duplicate_instant_excluded(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=2",
+                rdates=["2026-01-02T09:00"])
+        self.assertEqual(len(r["occurrences"]), 2)
+        dup = [e for e in r["ledger"] if "DUPLICATE_INSTANT" in e["reasons"]]
+        self.assertEqual(len(dup), 1)
+
+    def test_dtstart_not_matching_rule_is_first_and_explained(self):
+        # DTSTART Wednesday, rule says Mondays only.
+        r = run("2026-01-07T09:00", "FREQ=WEEKLY;BYDAY=MO;COUNT=3",
+                tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-01-07", "2026-01-12", "2026-01-19"])
+        self.assertIn("DTSTART_NOT_MATCHING_RULE",
+                      r["occurrences"][0]["reasons"])
+
+    def test_before_dtstart_candidates_explained(self):
+        r = run("2026-01-07T09:00", "FREQ=WEEKLY;BYDAY=MO,WE;COUNT=3",
+                tz="UTC")
+        before = [e for e in r["ledger"] if "BEFORE_DTSTART" in e["reasons"]]
+        self.assertEqual(len(before), 1)  # Monday Jan 5 of the first week
+        self.assertEqual(locals_of(r),
+                         ["2026-01-07", "2026-01-12", "2026-01-14"])
+
+
+class TestHostileInput(unittest.TestCase):
+    BAD_RULES = [
+        ("", "EMPTY_RULE"),
+        ("   ", "EMPTY_RULE"),
+        ("FREQ=HOURLY;COUNT=3", "UNSUPPORTED_FREQ"),
+        ("FREQ=MINUTELY", "UNSUPPORTED_FREQ"),
+        ("FREQ=SECONDLY", "UNSUPPORTED_FREQ"),
+        ("COUNT=5", "MISSING_FREQ"),
+        ("FREQ=DAILY;COUNT=5;UNTIL=20260101", "COUNT_AND_UNTIL"),
+        ("FREQ=DAILY;COUNT=0", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;COUNT=-3", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;COUNT=999999", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;COUNT=abc", "BAD_INTEGER"),
+        ("FREQ=DAILY;COUNT=3.5", "BAD_INTEGER"),
+        ("FREQ=DAILY;INTERVAL=0", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;INTERVAL=-1", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;BYHOUR=9", "UNSUPPORTED_TOKEN"),
+        ("FREQ=DAILY;BYMINUTE=30", "UNSUPPORTED_TOKEN"),
+        ("FREQ=DAILY;BYWEEKNO=20", "UNSUPPORTED_TOKEN"),
+        ("FREQ=YEARLY;BYYEARDAY=100", "UNSUPPORTED_TOKEN"),
+        ("FREQ=DAILY;BYEASTER=1", "UNSUPPORTED_TOKEN"),
+        ("FREQ=DAILY;FOO=BAR", "UNKNOWN_KEY"),
+        ("freq=daily;count=3", "LOWERCASE_KEY"),
+        ("FREQ=DAILY;FREQ=WEEKLY", "DUPLICATE_KEY"),
+        ("FREQ=DAILY;;COUNT=3", "EMPTY_PART"),
+        ("FREQ=DAILY;", "EMPTY_PART"),
+        ("FREQDAILY", "BAD_PART"),
+        ("FREQ=", "BAD_PART"),
+        ("=DAILY", "BAD_PART"),
+        ("FREQ=DAILY;COUNT==3", "BAD_PART"),
+        ("FREQ =DAILY", "WHITESPACE"),
+        ("FREQ=DAILY; COUNT=3", "WHITESPACE"),
+        ("FREQ=DAILY;BYDAY=XX", "BAD_BYDAY"),
+        ("FREQ=DAILY;BYDAY=1MO", "ORDINAL_BYDAY_FREQ"),
+        ("FREQ=WEEKLY;BYDAY=-1FR", "ORDINAL_BYDAY_FREQ"),
+        ("FREQ=MONTHLY;BYDAY=0MO", "OUT_OF_RANGE"),
+        ("FREQ=MONTHLY;BYDAY=54MO", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;BYDAY=MO,MO", "DUPLICATE_VALUE"),
+        ("FREQ=DAILY;BYMONTH=13", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;BYMONTH=0", "OUT_OF_RANGE"),
+        ("FREQ=MONTHLY;BYMONTHDAY=0", "OUT_OF_RANGE"),
+        ("FREQ=MONTHLY;BYMONTHDAY=32", "OUT_OF_RANGE"),
+        ("FREQ=MONTHLY;BYSETPOS=0", "OUT_OF_RANGE"),
+        ("FREQ=DAILY;UNTIL=20260230", "BAD_DATE"),
+        ("FREQ=DAILY;UNTIL=2026-01-01", "BAD_UNTIL"),
+        ("FREQ=DAILY;UNTIL=20260101T250000Z", "BAD_DATE"),
+        ("FREQ=DAILY;WKST=XX", "BAD_WKST"),
+        ("FREQ=DAILY;BYMONTH=1,,2", "EMPTY_LIST_ITEM"),
+        ("FREQ=DAILY;COUNT=+5x", "BAD_INTEGER"),
+        ("FREQ=DAILY;COUNT=999999999999999999999", "OUT_OF_RANGE"),
+    ]
+
+    def test_bad_rules_rejected_with_codes(self):
+        for text, code in self.BAD_RULES:
+            with self.subTest(rule=text):
+                with self.assertRaises(OccuraError) as ctx:
+                    parse_rrule(text)
+                self.assertEqual(ctx.exception.code, code)
+
+    def test_huge_rule_rejected(self):
+        with self.assertRaises(OccuraError) as ctx:
+            parse_rrule("FREQ=DAILY;BYDAY=" + "MO," * 5000)
+        self.assertEqual(ctx.exception.code, "INPUT_TOO_LARGE")
+
+    def test_non_ascii_rejected(self):
+        with self.assertRaises(OccuraError) as ctx:
+            parse_rrule("FREQ=DAILY;COUNT=٣")
+        self.assertEqual(ctx.exception.code, "NON_ASCII")
+
+    BAD_SPECS = [
+        ({"tz": "UTC", "rrule": "FREQ=DAILY"}, "MISSING_FIELD"),
+        ({"dtstart": "2026-01-01T09:00", "rrule": "FREQ=DAILY"},
+         "MISSING_FIELD"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "UTC"}, "MISSING_FIELD"),
+        ({"dtstart": "2026-02-30T09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY"}, "BAD_DATE"),
+        ({"dtstart": "2026-01-01 09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY"}, "BAD_DATETIME"),
+        ({"dtstart": "2026-01-01T09:00Z", "tz": "UTC",
+          "rrule": "FREQ=DAILY"}, "BAD_DATETIME"),
+        ({"dtstart": "2026-01-01T09:00+07:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY"}, "BAD_DATETIME"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "Mars/Olympus",
+          "rrule": "FREQ=DAILY"}, "UNKNOWN_TIMEZONE"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "../etc/passwd",
+          "rrule": "FREQ=DAILY"}, "BAD_TIMEZONE"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY", "gap": "ignore"}, "BAD_POLICY"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY", "fold": "both"}, "BAD_POLICY"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY", "limit": 0}, "OUT_OF_RANGE"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY", "limit": True}, "BAD_TYPE"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY", "surprise": 1}, "UNKNOWN_FIELD"),
+        ({"dtstart": "2026-01-01T09:00", "tz": "UTC",
+          "rrule": "FREQ=DAILY;COUNT=2",
+          "exdates": ["2026-01-01T09:00", "2026-01-01T09:00"]},
+         "DUPLICATE_VALUE"),
+    ]
+
+    def test_bad_specs_rejected_with_codes(self):
+        for spec, code in self.BAD_SPECS:
+            with self.subTest(spec=spec):
+                with self.assertRaises(OccuraError) as ctx:
+                    expand(spec)
+                self.assertEqual(ctx.exception.code, code)
+
+
+class TestPropertiesAndDifferential(unittest.TestCase):
+    def test_daily_differential_against_brute_force(self):
+        # Independent oracle: plain date arithmetic, no shared code.
+        rng = random.Random(20261219)
+        for _ in range(300):
+            start = date(2024, 1, 1) + timedelta(days=rng.randrange(700))
+            interval = rng.choice([1, 2, 3, 7])
+            count = rng.randrange(1, 60)
+            r = run(f"{start.isoformat()}T08:15",
+                    f"FREQ=DAILY;INTERVAL={interval};COUNT={count}",
+                    tz="UTC")
+            expected = [(start + timedelta(days=interval * i)).isoformat()
+                        for i in range(count)]
+            self.assertEqual(locals_of(r), expected)
+
+    def test_weekly_byday_differential(self):
+        rng = random.Random(42)
+        names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+        for _ in range(200):
+            start = date(2025, 1, 6) + timedelta(weeks=rng.randrange(50))
+            # start is a Monday; pick a weekday set containing Monday so
+            # DTSTART matches the rule.
+            chosen = sorted(rng.sample(range(7), rng.randrange(1, 4)) + [0])
+            chosen = sorted(set(chosen))
+            byday = ",".join(names[d] for d in chosen)
+            count = rng.randrange(1, 30)
+            r = run(f"{start.isoformat()}T08:15",
+                    f"FREQ=WEEKLY;BYDAY={byday};COUNT={count}", tz="UTC")
+            expected = []
+            day = start
+            while len(expected) < count:
+                if day.weekday() in chosen:
+                    expected.append(day.isoformat())
+                day += timedelta(days=1)
+            self.assertEqual(locals_of(r), expected)
+
+    def test_occurrences_sorted_unique_and_ledger_covers_candidates(self):
+        rng = random.Random(7)
+        rules = [
+            "FREQ=DAILY;COUNT=90",
+            "FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=40",
+            "FREQ=MONTHLY;BYDAY=-1FR;COUNT=24",
+            "FREQ=MONTHLY;BYMONTHDAY=1,15,-1;COUNT=36",
+            "FREQ=YEARLY;BYMONTH=3,11;BYDAY=2SU;COUNT=10",
+        ]
+        for rule in rules:
+            for tz in ["America/New_York", "Europe/Berlin",
+                       "Australia/Lord_Howe", "Asia/Jakarta"]:
+                r = run("2026-01-05T02:30", rule, tz=tz)
+                utcs = utcs_of(r)
+                self.assertEqual(utcs, sorted(utcs))
+                self.assertEqual(len(utcs), len(set(utcs)))
+                included = [e for e in r["ledger"]
+                            if e["status"] in ("included", "shifted")]
+                self.assertEqual(len(included), len(utcs))
+
+    def test_unbounded_rule_stops_at_limit(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY", limit=25)
+        self.assertEqual(len(r["occurrences"]), 25)
+        self.assertEqual(r["meta"]["stop_reason"], "LIMIT_REACHED")
+        self.assertFalse(r["meta"]["exhausted"])
+
+    def test_never_matching_rule_terminates(self):
+        # Feb 30 never exists; UNTIL bounds the scan.
+        r = run("2026-01-01T09:00",
+                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;UNTIL=20301231",
+                tz="UTC")
+        # Only the forced DTSTART remains.
+        self.assertEqual(locals_of(r), ["2026-01-01"])
+
+
+class TestFuzzer(unittest.TestCase):
+    def test_random_garbage_never_crashes(self):
+        rng = random.Random(1234)
+        alphabet = string.ascii_uppercase + string.digits + "=;,+-TZ:/ "
+        for _ in range(5000):
+            text = "".join(rng.choice(alphabet)
+                           for _ in range(rng.randrange(0, 60)))
+            try:
+                parse_rrule(text)
+            except OccuraError:
+                pass
+            # Any other exception type fails the test by escaping.
+
+    def test_mutated_valid_rules_never_crash(self):
+        rng = random.Random(99)
+        base = "FREQ=MONTHLY;INTERVAL=2;BYDAY=-1FR;COUNT=12"
+        for _ in range(5000):
+            chars = list(base)
+            for _ in range(rng.randrange(1, 4)):
+                i = rng.randrange(len(chars))
+                chars[i] = rng.choice(string.ascii_uppercase + "=;,0123456789")
+            try:
+                rule = parse_rrule("".join(chars))
+            except OccuraError:
+                continue
+            # A mutated rule that still parses must expand safely.
+            result = expand({"dtstart": "2026-01-30T09:00", "tz": "UTC",
+                             "rrule": "".join(chars), "limit": 50})
+            self.assertLessEqual(len(result["occurrences"]), 50)
+            self.assertIsNotNone(rule)
+
+
+if __name__ == "__main__":
+    unittest.main()

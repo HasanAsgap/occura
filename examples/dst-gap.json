@@ -1,0 +1,7 @@
+{
+  "dtstart": "2026-03-06T02:30",
+  "tz": "America/New_York",
+  "rrule": "FREQ=DAILY;COUNT=5",
+  "gap": "shift_forward",
+  "fold": "earlier"
+}

@@ -690,6 +690,7 @@ def expand(spec) -> dict:
     wall_time: time = start.time()
     dtstart_matched = False
     suppressed_notes = 0
+    seen_notes: set[str] = set()
     empty_streak = 0
     index = 0
     while True:
@@ -699,11 +700,14 @@ def expand(spec) -> dict:
         period_notes: list[str] = []
         candidates = _period_candidates(rule, start, index, period_notes)
         # A never-matching rule scans to the year cap; its per-period
-        # notes must not grow unbounded (95k identical lines).
-        room = MAX_NOTES - len(notes)
-        if room > 0:
-            notes.extend(period_notes[:room])
-        suppressed_notes += max(0, len(period_notes) - max(room, 0))
+        # notes must not grow unbounded (95k identical lines). Identical
+        # notes collapse to one line; distinct notes are capped.
+        for note in period_notes:
+            if note in seen_notes or len(notes) >= MAX_NOTES:
+                suppressed_notes += 1
+            else:
+                seen_notes.add(note)
+                notes.append(note)
         if candidates is None:
             exhausted = True
             stop_reason = "YEAR_OVERFLOW"

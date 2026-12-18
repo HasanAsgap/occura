@@ -187,6 +187,18 @@ class TestGoldenRfc(unittest.TestCase):
         self.assertIn("suppressed (cap 100)", r["notes"][-1])
         self.assertEqual(r["meta"]["stop_reason"], "EMPTY_STREAK_CAP")
 
+    def test_identical_period_notes_collapse(self):
+        # BYSETPOS past the single daily candidate can never match;
+        # the same two notes repeat every period and must collapse
+        # to one line each plus the suppressed-count summary.
+        r = run("2024-09-26T09:00",
+                "FREQ=DAILY;INTERVAL=3;COUNT=7;BYSETPOS=3,2", tz="UTC")
+        self.assertEqual(len(r["notes"]), 3)
+        self.assertIn("BYSETPOS=3 has no candidate", r["notes"][0])
+        self.assertIn("BYSETPOS=2 has no candidate", r["notes"][1])
+        self.assertIn("suppressed (cap 100)", r["notes"][2])
+        self.assertEqual(r["meta"]["stop_reason"], "EMPTY_STREAK_CAP")
+
 
 class TestDstPolicies(unittest.TestCase):
     NY = "America/New_York"

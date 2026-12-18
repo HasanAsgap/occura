@@ -425,16 +425,19 @@ def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
     ordinal_bd = [b for b in rule.byday if b.ordinal is not None]
 
     if not has_md and not has_bd:
-        # Plain yearly anniversary of DTSTART (optionally month-filtered).
-        if rule.bymonth and start.month not in rule.bymonth:
-            return []
-        if start.day <= _month_days(year, start.month):
-            return [date(year, start.month, start.day)]
-        notes.append(f"{year:04d}-{start.month:02d}-{start.day:02d} does "
-                     "not exist (leap day in a common year); skipped")
-        return []
+        # Yearly on DTSTART's day-of-month; BYMONTH expands to each listed
+        # month (RFC 5545 expansion table), it does not merely filter.
+        out = []
+        for month in rule.bymonth or (start.month,):
+            if start.day <= _month_days(year, month):
+                out.append(date(year, month, start.day))
+            else:
+                notes.append(
+                    f"{year:04d}-{month:02d}-{start.day:02d} does "
+                    "not exist (leap day in a common year); skipped")
+        return sorted(out)
 
-    if ordinal_bd and not rule.bymonth and not has_md:
+    if ordinal_bd and not rule.bymonth:
         # Ordinal BYDAY without BYMONTH counts within the whole year.
         out = []
         plain = [b for b in rule.byday if b.ordinal is None]
@@ -455,6 +458,14 @@ def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
             while day.year == year:
                 out.append(day)
                 day += timedelta(days=7)
+        if has_md:
+            # BYDAY + BYMONTHDAY intersect, with the ordinal still counted
+            # within the year (not re-counted per month).
+            md_dates = set()
+            for month in range(1, 13):
+                md_dates.update(_dates_from_bymonthday(
+                    year, month, rule.bymonthday, notes))
+            out = [d for d in out if d in md_dates]
         return sorted(set(out))
 
     out: list[date] = []

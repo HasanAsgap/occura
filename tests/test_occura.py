@@ -113,6 +113,26 @@ class TestGoldenRfc(unittest.TestCase):
         self.assertEqual(locals_of(r),
                          ["2026-01-05", "2027-01-04", "2028-01-03"])
 
+    def test_yearly_bymonth_expands_not_filters(self):
+        # BYMONTH alone expands DTSTART's day-of-month into each month.
+        r = run("2026-01-09T09:00",
+                "FREQ=YEARLY;BYMONTH=2,1,9;COUNT=5", tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-01-09", "2026-02-09", "2026-09-09",
+                          "2027-01-09", "2027-02-09"])
+
+    def test_yearly_ordinal_byday_with_bymonthday(self):
+        # Ordinal BYDAY without BYMONTH counts within the year even when
+        # BYMONTHDAY intersects it: last Tue / 2nd-last Mon of the year
+        # landing on the 5th-from-last day of its month is 27 Dec in
+        # 2033, 2039, 2044, 2050 (DTSTART unsynced, consumes one COUNT).
+        r = run("2026-08-14T09:00",
+                "FREQ=YEARLY;COUNT=5;BYDAY=-1TU,-2MO;BYMONTHDAY=-5",
+                tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-08-14", "2033-12-27", "2039-12-27",
+                          "2044-12-27", "2050-12-27"])
+
     def test_leap_day_yearly_skips_common_years(self):
         r = run("2024-02-29T09:00", "FREQ=YEARLY;COUNT=3", tz="UTC")
         self.assertEqual(locals_of(r),

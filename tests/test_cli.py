@@ -1,8 +1,10 @@
 """CLI contract tests: exit codes, JSON shape, no tracebacks on bad input."""
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 
 
@@ -65,6 +67,21 @@ class TestCli(unittest.TestCase):
         p = cli("--spec", "-", stdin="{" + " " * 100_000 + "}")
         self.assertEqual(p.returncode, 2)
         self.assertIn("INPUT_TOO_LARGE", p.stderr)
+
+    def test_spec_file_invalid_utf8_no_traceback(self):
+        # A spec file that is not UTF-8 text is bad input, not a crash:
+        # README promises exit 2 with a stable code, never a traceback.
+        with tempfile.NamedTemporaryFile(
+                "wb", suffix=".json", delete=False) as handle:
+            handle.write(b"\xff\xfe{}")
+            path = handle.name
+        try:
+            p = cli("--spec", path)
+        finally:
+            os.unlink(path)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("BAD_ENCODING", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
 
     def test_missing_spec_file(self):
         p = cli("--spec", "does-not-exist.json")

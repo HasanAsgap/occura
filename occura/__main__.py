@@ -50,11 +50,15 @@ def build_parser() -> argparse.ArgumentParser:
 
 def load_spec(args) -> dict:
     if args.spec:
-        if args.spec == "-":
-            raw = sys.stdin.read(MAX_STDIN_CHARS + 1)
-        else:
-            with open(args.spec, "r", encoding="utf-8") as handle:
-                raw = handle.read(MAX_STDIN_CHARS + 1)
+        try:
+            if args.spec == "-":
+                raw = sys.stdin.read(MAX_STDIN_CHARS + 1)
+            else:
+                with open(args.spec, "r", encoding="utf-8") as handle:
+                    raw = handle.read(MAX_STDIN_CHARS + 1)
+        except UnicodeDecodeError:
+            raise OccuraError("BAD_ENCODING",
+                              "spec is not valid UTF-8 text")
         if len(raw) > MAX_STDIN_CHARS:
             raise OccuraError("INPUT_TOO_LARGE", "spec is too large")
         try:

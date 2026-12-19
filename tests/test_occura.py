@@ -985,6 +985,24 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(r["meta"]["generated_by_rule"], 2)
         self.assertEqual(r["meta"]["returned"], 3)
 
+    def test_yearly_february_last_day_leap_cycle(self):
+        # BYMONTHDAY=-1 inside February tracks the leap cycle:
+        # 29 in 2024 and 2028, 28 in the ordinary years between.
+        r = run("2024-02-29T09:00",
+                "FREQ=YEARLY;COUNT=5;BYMONTH=2;BYMONTHDAY=-1", tz="UTC")
+        self.assertEqual(locals_of(r), ["2024-02-29", "2025-02-28",
+                                        "2026-02-28", "2027-02-28",
+                                        "2028-02-29"])
+
+    def test_monthly_first_weekday_bysetpos_1(self):
+        # First weekday of each month in early 2026: Thu Jan 1,
+        # Mon Feb 2, Mon Mar 2, Wed Apr 1.
+        r = run("2026-01-01T09:00",
+                "FREQ=MONTHLY;COUNT=4;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=1",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-01", "2026-02-02",
+                                        "2026-03-02", "2026-04-01"])
+
 
 if __name__ == "__main__":
     unittest.main()

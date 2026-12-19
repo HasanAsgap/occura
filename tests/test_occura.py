@@ -924,6 +924,27 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual([o["utc"] for o in r["occurrences"]],
                          ["0001-01-01T09:00:00Z", "0001-01-02T09:00:00Z"])
 
+    def test_rdate_resolves_through_dst_policies(self):
+        # An RDATE is a candidate like any other: inside the New York
+        # spring-forward gap (2026-03-08 02:30 does not exist) it is
+        # shifted forward and the ledger says so; inside the autumn
+        # fold (2026-11-01 01:30 happens twice) fold=earlier picks
+        # the EDT (-04:00) instant, 05:30Z.
+        r = run("2026-03-06T09:00", "FREQ=DAILY;COUNT=2",
+                tz="America/New_York", rdates=["2026-03-08T02:30"])
+        self.assertEqual([o["local"] for o in r["occurrences"]],
+                         ["2026-03-06T09:00:00", "2026-03-07T09:00:00",
+                          "2026-03-08T03:30:00"])
+        gap = [e for e in r["ledger"] if "RDATE" in e["reasons"]]
+        self.assertEqual(gap[0]["status"], "shifted")
+        self.assertIn("DST_GAP_SHIFT_FORWARD", gap[0]["reasons"])
+        r = run("2026-10-30T09:00", "FREQ=DAILY;COUNT=2",
+                tz="America/New_York", rdates=["2026-11-01T01:30"])
+        self.assertEqual(r["occurrences"][-1]["utc"],
+                         "2026-11-01T05:30:00Z")
+        fold = [e for e in r["ledger"] if "RDATE" in e["reasons"]]
+        self.assertIn("DST_FOLD_EARLIER", fold[0]["reasons"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -367,6 +367,65 @@ class TestDstPolicies(unittest.TestCase):
                 tz="Europe/Berlin")
         self.assertIn("2026-03-29T01:30:00Z", utcs_of(r))
 
+    def test_chatham_three_quarter_offset_dst(self):
+        # Pacific/Chatham: DST +13:45 ends 2026-04-05 03:45 -> 02:45,
+        # so 03:00 that day is a fold; DST resumes 2026-09-27
+        # 02:45 -> 03:45, so 03:00 that day is a gap.
+        fold = run("2026-04-04T03:00", "FREQ=DAILY;COUNT=3",
+                   tz="Pacific/Chatham")
+        self.assertEqual(utcs_of(fold), ["2026-04-03T13:15:00Z",
+                                         "2026-04-04T13:15:00Z",
+                                         "2026-04-05T14:15:00Z"])
+        self.assertIn("DST_FOLD_EARLIER",
+                      fold["occurrences"][1]["reasons"])
+        gap = run("2026-09-26T03:00", "FREQ=DAILY;COUNT=3",
+                  tz="Pacific/Chatham")
+        self.assertEqual(gap["occurrences"][1]["local"],
+                         "2026-09-27T04:00:00")
+        self.assertEqual(gap["occurrences"][1]["utc"],
+                         "2026-09-26T14:15:00Z")
+        self.assertIn("DST_GAP_SHIFT_FORWARD",
+                      gap["occurrences"][1]["reasons"])
+
+    def test_santiago_midnight_transition(self):
+        # America/Santiago transitions at 24:00: DST starts
+        # 2026-09-05 24:00 -> 2026-09-06 01:00 (00:30 is a gap) and
+        # ends 2026-04-04 24:00 -> 23:00 (23:30 repeats, a fold).
+        gap = run("2026-09-05T00:30", "FREQ=DAILY;COUNT=3",
+                  tz="America/Santiago")
+        self.assertEqual(gap["occurrences"][1]["local"],
+                         "2026-09-06T01:30:00")
+        self.assertEqual(gap["occurrences"][1]["utc"],
+                         "2026-09-06T04:30:00Z")
+        fold = run("2026-04-04T23:30", "FREQ=DAILY;COUNT=3",
+                   tz="America/Santiago")
+        self.assertEqual(utcs_of(fold), ["2026-04-05T02:30:00Z",
+                                         "2026-04-06T03:30:00Z",
+                                         "2026-04-07T03:30:00Z"])
+        self.assertIn("DST_FOLD_EARLIER",
+                      fold["occurrences"][0]["reasons"])
+
+    def test_casablanca_negative_dst_ramadan(self):
+        # Africa/Casablanca keeps +01:00 year-round except Ramadan,
+        # when clocks fall back to +00:00: 2026-02-15 03:00 -> 02:00
+        # (02:30 is a fold) and return 2026-03-22 02:00 -> 03:00
+        # (02:30 is a gap). Negative DST must not invert the policies.
+        fold = run("2026-02-14T02:30", "FREQ=DAILY;COUNT=3",
+                   tz="Africa/Casablanca")
+        self.assertEqual(utcs_of(fold), ["2026-02-14T01:30:00Z",
+                                         "2026-02-15T01:30:00Z",
+                                         "2026-02-16T02:30:00Z"])
+        self.assertIn("DST_FOLD_EARLIER",
+                      fold["occurrences"][1]["reasons"])
+        gap = run("2026-03-21T02:30", "FREQ=DAILY;COUNT=3",
+                  tz="Africa/Casablanca")
+        self.assertEqual(gap["occurrences"][1]["local"],
+                         "2026-03-22T03:30:00")
+        self.assertEqual(gap["occurrences"][1]["utc"],
+                         "2026-03-22T02:30:00Z")
+        self.assertIn("DST_GAP_SHIFT_FORWARD",
+                      gap["occurrences"][1]["reasons"])
+
 
 class TestExdateRdateDtstart(unittest.TestCase):
     def test_exdate_removes_but_consumes_count(self):

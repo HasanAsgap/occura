@@ -52,9 +52,10 @@ subset`). Bad input never produces a traceback.
 python3 -m unittest discover -s tests -v
 ```
 
-70 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
+73 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
 Berlin, Lord Howe's 30-minute shift, Apia's skipped day in 2011,
-Kathmandu's +05:45), 45+ hostile rules and 15 hostile specs each checked
+Kathmandu's +05:45, Chatham's +13:45, Santiago's midnight
+transitions, Casablanca's negative-DST Ramadan), 45+ hostile rules and 15 hostile specs each checked
 for its exact error code, differential tests against an independent
 brute-force oracle (500 randomised rules), property tests (sorted,
 unique, ledger covers every candidate), and a deterministic fuzzer

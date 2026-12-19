@@ -320,6 +320,41 @@ class TestDstPolicies(unittest.TestCase):
                    if e["candidate_local"].startswith("2011-12-30")][0]
         self.assertEqual(skipped["status"], "rejected")
 
+    def test_apia_shift_forward_collides_with_next_day(self):
+        # Shifting the skipped 2011-12-30 forward 24h lands exactly on
+        # the 12-31 candidate's instant: one occurrence, and the ledger
+        # names the loser DUPLICATE_INSTANT instead of double-counting.
+        r = run("2011-12-29T09:00", "FREQ=DAILY;COUNT=4",
+                tz="Pacific/Apia")
+        self.assertEqual(locals_of(r),
+                         ["2011-12-29", "2011-12-31", "2012-01-01"])
+        self.assertEqual(utcs_of(r).count("2011-12-30T19:00:00Z"), 1)
+        dup = [e for e in r["ledger"]
+               if "DUPLICATE_INSTANT" in e["reasons"]]
+        self.assertEqual(len(dup), 1)
+        self.assertTrue(dup[0]["candidate_local"].startswith("2011-12-31"))
+        shifted = [e for e in r["ledger"] if e["status"] == "shifted"]
+        self.assertEqual(len(shifted), 1)
+        self.assertEqual(shifted[0]["resolved_local"],
+                         "2011-12-31T09:00:00")
+
+    def test_dst_policy_applies_to_dtstart_and_rdate(self):
+        # DTSTART inside the gap is shifted and named, not exempted.
+        r = run("2026-03-08T02:30", "FREQ=DAILY;COUNT=2", tz=self.NY)
+        self.assertEqual(r["occurrences"][0]["local"],
+                         "2026-03-08T03:30:00")
+        self.assertIn("DST_GAP_SHIFT_FORWARD",
+                      r["occurrences"][0]["reasons"])
+        # An RDATE inside a fold under fold=reject is rejected in the
+        # ledger; the rule occurrence is untouched.
+        r = run("2026-10-30T09:00", "FREQ=DAILY;COUNT=1", tz=self.NY,
+                rdates=["2026-11-01T01:30"], fold="reject")
+        self.assertEqual(locals_of(r), ["2026-10-30"])
+        rejected = [e for e in r["ledger"] if e["status"] == "rejected"]
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("RDATE", rejected[0]["reasons"])
+        self.assertIn("DST_FOLD_REJECTED", rejected[0]["reasons"])
+
     def test_kathmandu_quarter_offset(self):
         r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=1",
                 tz="Asia/Kathmandu")

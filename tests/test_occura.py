@@ -1119,5 +1119,33 @@ class TestByLimitAndExpand(unittest.TestCase):
                                         "2026-08-29"])
 
 
+    def test_weekly_interval2_monday_friday_crosses_year(self):
+        # Biweekly Mon/Fri from Mon 2026-12-28: that week, then the
+        # weeks of Jan 11 and Jan 25 -- the off weeks are skipped
+        # whole, across the year boundary.
+        r = run("2026-12-28T09:00",
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;COUNT=6", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-12-28", "2027-01-01",
+                                        "2027-01-11", "2027-01-15",
+                                        "2027-01-25", "2027-01-29"])
+
+    def test_monthly_interval3_last_day_quarter_ends(self):
+        # Every third month, last day: Jan 31, Apr 30, Jul 31,
+        # Oct 31 2026 -- BYMONTHDAY=-1 tracks each month's length.
+        r = run("2026-01-31T09:00",
+                "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=-1;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-31", "2026-04-30",
+                                        "2026-07-31", "2026-10-31"])
+
+    def test_yearly_december_last_sunday(self):
+        # Last Sunday of December: 2026-12-27, 2027-12-26,
+        # 2028-12-31 (Dec 31 2028 is itself a Sunday).
+        r = run("2026-12-27T09:00",
+                "FREQ=YEARLY;BYMONTH=12;BYDAY=-1SU;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-12-27", "2027-12-26",
+                                        "2028-12-31"])
+
+
 if __name__ == "__main__":
     unittest.main()

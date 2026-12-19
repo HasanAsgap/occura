@@ -724,20 +724,20 @@ def expand(spec) -> dict:
                 entry.reasons.append("EXDATE_MATCHED_RESOLVED_LOCAL")
                 entry.resolved_local = resolved_naive.isoformat()
                 if utc is not None:
-                    entry.utc = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    entry.utc = _format_utc(utc)
                     entry.offset = _format_offset(aware.utcoffset())
             ledger.append(entry)
             return True
         if utc is not None and utc in seen_instants:
             entry.status = "excluded"
             entry.reasons = source_reasons + ["DUPLICATE_INSTANT"]
-            entry.utc = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+            entry.utc = _format_utc(utc)
             ledger.append(entry)
             return True
         if aware is not None and utc is not None:
             seen_instants.add(utc)
             entry.resolved_local = aware.replace(tzinfo=None).isoformat()
-            entry.utc = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+            entry.utc = _format_utc(utc)
             offset = aware.utcoffset()
             entry.offset = _format_offset(offset)
             occurrences.append({
@@ -945,6 +945,13 @@ def expand(spec) -> dict:
             "truncated_to_limit": truncated,
         },
     }
+
+
+def _format_utc(utc: datetime) -> str:
+    # strftime %Y is not zero-padded below year 1000 on Linux, which
+    # would print 1-01-01T09:00:00Z next to a 0001-01-01 local time.
+    return (f"{utc.year:04d}-{utc.month:02d}-{utc.day:02d}"
+            f"T{utc.hour:02d}:{utc.minute:02d}:{utc.second:02d}Z")
 
 
 def _format_offset(offset: timedelta | None) -> str:

@@ -874,5 +874,13 @@ class TestByLimitAndExpand(unittest.TestCase):
             "2027-01-31"])
 
 
+    def test_utc_instant_zero_padded_below_year_1000(self):
+        # Local side prints 0001-01-01; the UTC instant must match
+        # that width instead of strftime's unpadded 1-01-01...Z.
+        r = run("0001-01-01T09:00", "FREQ=DAILY;COUNT=2", tz="UTC")
+        self.assertEqual([o["utc"] for o in r["occurrences"]],
+                         ["0001-01-01T09:00:00Z", "0001-01-02T09:00:00Z"])
+
+
 if __name__ == "__main__":
     unittest.main()

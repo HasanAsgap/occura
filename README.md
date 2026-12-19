@@ -52,7 +52,7 @@ subset`). Bad input never produces a traceback.
 python3 -m unittest discover -s tests -v
 ```
 
-65 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
+67 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
 Berlin, Lord Howe's 30-minute shift, Apia's skipped day in 2011,
 Kathmandu's +05:45), 45+ hostile rules and 15 hostile specs each checked
 for its exact error code, differential tests against an independent
@@ -104,6 +104,9 @@ libraries hide are stated here and covered by tests:
   ledger (some libraries re-index the first partial week instead).
 - Invalid dates (31 Feb, leap day in a common year) are skipped with a
   note in the ledger output, never rolled into the next month.
+- **`limit` truncation is named in the ledger**: occurrences cut by
+  `limit` become `excluded` with reason `TRUNCATED_TO_LIMIT`, never
+  left as `included` while absent from the returned set.
 - Hard caps: input length, list sizes, `COUNT`/`limit` ≤ 10,000,
   candidate, period and consecutive-empty-period scan caps (the last
   scaled to ~60 years per frequency, beyond any legitimate sparse

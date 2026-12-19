@@ -919,8 +919,17 @@ def expand(spec) -> dict:
     occurrences.sort(key=lambda item: item["utc"])
     truncated = False
     if len(occurrences) > limit:
+        # The ledger must not call an occurrence "included" when the
+        # limit cut it from the returned set: name the truncation on
+        # exactly the entries whose instant was dropped.
+        dropped_utcs = {item["utc"] for item in occurrences[limit:]}
         occurrences = occurrences[:limit]
         truncated = True
+        for entry in ledger:
+            if entry.utc in dropped_utcs and entry.status in (
+                    "included", "shifted"):
+                entry.status = "excluded"
+                entry.reasons = entry.reasons + ["TRUNCATED_TO_LIMIT"]
 
     return {
         "occurrences": occurrences,

@@ -609,6 +609,33 @@ class TestPropertiesAndDifferential(unittest.TestCase):
                          ["2028-02-29", "2032-02-29", "2036-02-29"])
 
 
+class TestLimitTruncationLedger(unittest.TestCase):
+    def test_truncated_occurrences_are_named_in_ledger(self):
+        # limit cuts the returned set; the ledger must not still call
+        # the cut occurrences "included".
+        r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=5", tz="UTC",
+                limit=2)
+        self.assertEqual(locals_of(r), ["2026-01-01", "2026-01-02"])
+        self.assertTrue(r["meta"]["truncated_to_limit"])
+        by_day = {e["candidate_local"][:10]: e for e in r["ledger"]}
+        self.assertEqual(by_day["2026-01-02"]["status"], "included")
+        for day in ("2026-01-03", "2026-01-04", "2026-01-05"):
+            self.assertEqual(by_day[day]["status"], "excluded")
+            self.assertIn("TRUNCATED_TO_LIMIT", by_day[day]["reasons"])
+
+    def test_truncation_follows_sorted_order_with_rdate(self):
+        # An early RDATE sorts first, so the rule occurrence it pushes
+        # past the limit is the one named truncated, not the RDATE.
+        r = run("2026-01-10T09:00", "FREQ=DAILY;COUNT=2", tz="UTC",
+                rdates=["2026-01-01T09:00"], limit=2)
+        self.assertEqual(locals_of(r), ["2026-01-01", "2026-01-10"])
+        by_day = {e["candidate_local"][:10]: e for e in r["ledger"]}
+        self.assertEqual(by_day["2026-01-01"]["status"], "included")
+        self.assertEqual(by_day["2026-01-11"]["status"], "excluded")
+        self.assertIn("TRUNCATED_TO_LIMIT",
+                      by_day["2026-01-11"]["reasons"])
+
+
 class TestFuzzer(unittest.TestCase):
     def test_random_garbage_never_crashes(self):
         rng = random.Random(1234)

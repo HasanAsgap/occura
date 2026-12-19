@@ -963,6 +963,28 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(r["meta"]["stop_reason"], "YEAR_OVERFLOW")
         self.assertEqual(r["meta"]["generated_by_rule"], 1)
 
+    def test_exdate_can_remove_dtstart_itself(self):
+        # EXDATE naming DTSTART removes it and still consumes its
+        # COUNT slot: COUNT=3 yields only Jan 2 and Jan 3.
+        r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=3",
+                exdates=["2026-01-01T09:00"])
+        self.assertEqual(locals_of(r), ["2026-01-02", "2026-01-03"])
+        self.assertEqual(r["meta"]["generated_by_rule"], 3)
+        first = r["ledger"][0]
+        self.assertEqual(first["status"], "excluded")
+        self.assertIn("DTSTART", first["reasons"])
+        self.assertIn("EXDATE_REMOVED", first["reasons"])
+
+    def test_rdate_before_dtstart_joins_sorted(self):
+        # An RDATE earlier than DTSTART is not dropped: it joins
+        # the set and occurrences stay sorted by instant.
+        r = run("2026-01-10T09:00", "FREQ=DAILY;COUNT=2",
+                rdates=["2026-01-01T09:00"])
+        self.assertEqual(locals_of(r),
+                         ["2026-01-01", "2026-01-10", "2026-01-11"])
+        self.assertEqual(r["meta"]["generated_by_rule"], 2)
+        self.assertEqual(r["meta"]["returned"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

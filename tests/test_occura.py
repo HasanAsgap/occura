@@ -668,5 +668,20 @@ class TestFuzzer(unittest.TestCase):
             self.assertIsNotNone(rule)
 
 
+class TestMixedByDay(unittest.TestCase):
+    def test_ordinal_and_plain_byday_union_monthly(self):
+        # Each BYDAY value expands within the month (RFC 5545): plain TU is
+        # every Tuesday, -1SU is the last Sunday; the set is their union.
+        # (dateutil returns [] here -- it intersects its two internal
+        # filters -- so this expectation is hand-derived, not oracle-copied.)
+        # Jan 2026 Tuesdays: 6/13/20/27; last Sunday: 25. DTSTART (Mon 5th)
+        # is the documented always-first instance.
+        r = run("2026-01-05T09:00", "FREQ=MONTHLY;COUNT=7;BYDAY=-1SU,TU",
+                tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-05", "2026-01-06", "2026-01-13", "2026-01-20",
+            "2026-01-25", "2026-01-27", "2026-02-03"])
+
+
 if __name__ == "__main__":
     unittest.main()

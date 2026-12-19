@@ -52,7 +52,7 @@ subset`). Bad input never produces a traceback.
 python3 -m unittest discover -s tests -v
 ```
 
-67 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
+68 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
 Berlin, Lord Howe's 30-minute shift, Apia's skipped day in 2011,
 Kathmandu's +05:45), 45+ hostile rules and 15 hostile specs each checked
 for its exact error code, differential tests against an independent
@@ -99,6 +99,8 @@ libraries hide are stated here and covered by tests:
   Friday-the-13th rule). Ordinal `BYDAY` in YEARLY without `BYMONTH`
   counts within the year, including when `BYMONTHDAY` intersects it;
   `BYMONTH` alone expands DTSTART's day-of-month into each listed month.
+  Mixed ordinal and plain `BYDAY` values (e.g. `-1SU,TU`) union: each
+  value expands within the period, as RFC 5545 specifies.
 - **`BYSETPOS` selects from the full first period**, then instances
   before DTSTART are dropped and explained as `BEFORE_DTSTART` in the
   ledger (some libraries re-index the first partial week instead).

@@ -1146,6 +1146,33 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-12-27", "2027-12-26",
                                         "2028-12-31"])
 
+    def test_monthly_second_tuesday_positive_ordinal(self):
+        # Second Tuesday of Jan-Apr 2026: 13, 10, 10, 14 -- a
+        # positive ordinal counts from the month's first Tuesday,
+        # which is not always in the first seven days' same slot.
+        r = run("2026-01-13T09:00",
+                "FREQ=MONTHLY;COUNT=4;BYDAY=2TU", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-13", "2026-02-10",
+                                        "2026-03-10", "2026-04-14"])
+
+    def test_yearly_fourth_thursday_of_november(self):
+        # Fourth Thursday of November (US Thanksgiving):
+        # 2026-11-26, 2027-11-25, 2028-11-23, 2029-11-22.
+        r = run("2026-11-26T09:00",
+                "FREQ=YEARLY;COUNT=4;BYMONTH=11;BYDAY=4TH", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-11-26", "2027-11-25",
+                                        "2028-11-23", "2029-11-22"])
+
+    def test_daily_byday_weekdays_skips_weekend(self):
+        # BYDAY limits a DAILY rule to weekdays: from Fri
+        # 2026-01-02 the weekend is skipped whole, resuming
+        # Mon 2026-01-05.
+        r = run("2026-01-02T09:00",
+                "FREQ=DAILY;COUNT=5;BYDAY=MO,TU,WE,TH,FR", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-02", "2026-01-05",
+                                        "2026-01-06", "2026-01-07",
+                                        "2026-01-08"])
+
 
 if __name__ == "__main__":
     unittest.main()

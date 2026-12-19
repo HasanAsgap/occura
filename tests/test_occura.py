@@ -600,6 +600,9 @@ class TestHostileInput(unittest.TestCase):
         ("FREQ=DAILY;WKST=XX", "BAD_WKST"),
         ("FREQ=DAILY;BYMONTH=1,,2", "EMPTY_LIST_ITEM"),
         ("FREQ=DAILY;COUNT=+5x", "BAD_INTEGER"),
+        ("FREQ=DAILY;COUNT=+5", "BAD_INTEGER"),
+        ("FREQ=DAILY;INTERVAL=+2;COUNT=3", "BAD_INTEGER"),
+        ("FREQ=DAILY;BYMONTH=+3;COUNT=3", "BAD_INTEGER"),
         ("FREQ=DAILY;COUNT=999999999999999999999", "OUT_OF_RANGE"),
     ]
 
@@ -609,6 +612,15 @@ class TestHostileInput(unittest.TestCase):
                 with self.assertRaises(OccuraError) as ctx:
                     parse_rrule(text)
                 self.assertEqual(ctx.exception.code, code)
+
+    def test_explicit_plus_allowed_where_rfc_grammar_is_signed(self):
+        # BYMONTHDAY/BYSETPOS/BYDAY ordinals allow [plus/minus] in
+        # RFC 5545, unlike unsigned COUNT/INTERVAL/BYMONTH above.
+        rule = parse_rrule(
+            "FREQ=MONTHLY;BYMONTHDAY=+15;BYDAY=+1MO;BYSETPOS=+1;COUNT=3")
+        self.assertEqual(rule.bymonthday, (15,))
+        self.assertEqual(rule.bysetpos, (1,))
+        self.assertEqual(rule.byday[0].ordinal, 1)
 
     def test_huge_rule_rejected(self):
         with self.assertRaises(OccuraError) as ctx:

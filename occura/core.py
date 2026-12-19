@@ -132,8 +132,11 @@ def _fail(code: str, message: str) -> None:
     raise OccuraError(code, message)
 
 
-def _parse_int(text: str, key: str, lo: int, hi: int) -> int:
-    if not _INT_RE.match(text):
+def _parse_int(text: str, key: str, lo: int, hi: int,
+               allow_plus: bool = True) -> int:
+    # RFC 5545 grammar: COUNT/INTERVAL/BYMONTH are unsigned (1*DIGIT),
+    # while BYMONTHDAY/BYSETPOS/BYDAY ordinals allow an explicit sign.
+    if not _INT_RE.match(text) or (text.startswith("+") and not allow_plus):
         _fail("BAD_INTEGER", f"{key} value {text!r} is not an integer")
     value = int(text)
     if not lo <= value <= hi:
@@ -142,7 +145,8 @@ def _parse_int(text: str, key: str, lo: int, hi: int) -> int:
 
 
 def _parse_int_list(text: str, key: str, lo: int, hi: int,
-                    forbid_zero: bool = False) -> tuple[int, ...]:
+                    forbid_zero: bool = False,
+                    allow_plus: bool = True) -> tuple[int, ...]:
     parts = text.split(",")
     if len(parts) > MAX_LIST_ITEMS:
         _fail("INPUT_TOO_LARGE", f"{key} has more than {MAX_LIST_ITEMS} items")
@@ -150,7 +154,7 @@ def _parse_int_list(text: str, key: str, lo: int, hi: int,
     for part in parts:
         if part == "":
             _fail("EMPTY_LIST_ITEM", f"{key} contains an empty item")
-        value = _parse_int(part, key, lo, hi)
+        value = _parse_int(part, key, lo, hi, allow_plus=allow_plus)
         if forbid_zero and value == 0:
             _fail("OUT_OF_RANGE", f"{key} value 0 is not allowed")
         values.append(value)
@@ -227,12 +231,15 @@ def parse_rrule(text) -> Rule:
     if "COUNT" in raw and "UNTIL" in raw:
         _fail("COUNT_AND_UNTIL", "COUNT and UNTIL must not both appear")
 
-    interval = (_parse_int(raw["INTERVAL"], "INTERVAL", 1, 10_000)
+    interval = (_parse_int(raw["INTERVAL"], "INTERVAL", 1, 10_000,
+                           allow_plus=False)
                 if "INTERVAL" in raw else 1)
-    count = (_parse_int(raw["COUNT"], "COUNT", 1, MAX_OCCURRENCES)
+    count = (_parse_int(raw["COUNT"], "COUNT", 1, MAX_OCCURRENCES,
+                           allow_plus=False)
              if "COUNT" in raw else None)
     until = _parse_until(raw["UNTIL"]) if "UNTIL" in raw else None
-    bymonth = (_parse_int_list(raw["BYMONTH"], "BYMONTH", 1, 12)
+    bymonth = (_parse_int_list(raw["BYMONTH"], "BYMONTH", 1, 12,
+                                allow_plus=False)
                if "BYMONTH" in raw else ())
     bymonthday = (_parse_int_list(raw["BYMONTHDAY"], "BYMONTHDAY", -31, 31,
                                   forbid_zero=True)

@@ -18,6 +18,7 @@ import re
 import sys
 
 from .core import OccuraError, expand
+from .verify import verify
 
 MAX_STDIN_CHARS = 65_536
 
@@ -56,6 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--format", choices=["text", "json"], default="text")
     parser.add_argument("--ledger", action="store_true",
                         help="also print the decision ledger in text mode")
+    parser.add_argument("--verify", action="store_true",
+                        help="re-expand independently and verify the trace")
     return parser
 
 
@@ -138,7 +141,9 @@ def print_text(result: dict, show_ledger: bool) -> None:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        result = expand(load_spec(args))
+        spec = load_spec(args)
+        result = expand(spec)
+        problems = verify(spec, result) if args.verify else []
     except OccuraError as exc:
         if args.format == "json":
             print(json.dumps(exc.as_dict(), indent=2))
@@ -153,6 +158,11 @@ def main(argv=None) -> int:
             print(json.dumps(result, indent=2))
         else:
             print_text(result, args.ledger)
+        if args.verify:
+            verdict = "OK" if not problems else "; ".join(problems)
+            print(f"# verify: {verdict}")
+            if problems:
+                return 2
     except BrokenPipeError:
         # The consumer closed the pipe (e.g. `| head -1`): that is the
         # caller's choice, not bad input. Silence the shutdown flush

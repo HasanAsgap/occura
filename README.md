@@ -42,6 +42,10 @@ echo '{"dtstart":"2026-01-01T09:00","tz":"Europe/Berlin","rrule":"FREQ=WEEKLY;CO
   | python3 -m occura --spec -
 ```
 
+Add `--verify` to re-expand independently and check the trace against
+fresh expansion plus sorted/unique/limit/ledger invariants; a tampered
+or stale trace fails with the exact mismatch instead of passing silently.
+
 Exit code is `0` on success and `2` on any input error, with a stable
 error code (`error [UNSUPPORTED_TOKEN]: BYHOUR is outside Occura's locked
 subset`). Bad input never produces a traceback.
@@ -52,7 +56,7 @@ subset`). Bad input never produces a traceback.
 python3 -m unittest discover -s tests -v
 ```
 
-135 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
+141 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
 Berlin, Lord Howe's 30-minute shift, Apia's skipped day in 2011,
 Kathmandu's +05:45, Chatham's +13:45, Santiago's midnight
 transitions, Casablanca's negative-DST Ramadan), 45+ hostile rules and 15 hostile specs each checked

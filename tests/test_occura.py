@@ -1094,6 +1094,30 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-02-22", "2027-02-28",
                                         "2028-02-27", "2029-02-25"])
 
+    def test_bysetpos_first_and_last_same_single_candidate(self):
+        # One candidate per month: BYSETPOS=1 and -1 name the same
+        # instance, so it is generated once, not twice.
+        r = run("2026-01-15T09:00",
+                "FREQ=MONTHLY;BYMONTHDAY=15;BYSETPOS=1,-1;COUNT=3",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-15", "2026-02-15",
+                                        "2026-03-15"])
+
+    def test_yearly_february_29_only_leap_years(self):
+        # Feb 29 exists only in leap years: 2028, 2032, 2036.
+        r = run("2028-02-29T09:00",
+                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2028-02-29", "2032-02-29",
+                                        "2036-02-29"])
+
+    def test_monthly_fifth_saturday_skips_short_months(self):
+        # 2026 Saturdays: Jan has five (31st), Feb-Jun only May does
+        # (30th), then August (29th); other months are skipped.
+        r = run("2026-01-31T09:00", "FREQ=MONTHLY;BYDAY=5SA;COUNT=3",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-31", "2026-05-30",
+                                        "2026-08-29"])
+
 
 if __name__ == "__main__":
     unittest.main()

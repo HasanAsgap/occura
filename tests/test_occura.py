@@ -1173,6 +1173,32 @@ class TestByLimitAndExpand(unittest.TestCase):
                                         "2026-01-06", "2026-01-07",
                                         "2026-01-08"])
 
+    def test_monthly_last_sunday(self):
+        # Last Sunday of Jan-Apr 2026: 25, 22, 29, 26 -- the ordinal
+        # tracks each month's length, February included.
+        r = run("2026-01-25T09:00", "FREQ=MONTHLY;BYDAY=-1SU;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-25", "2026-02-22",
+                                        "2026-03-29", "2026-04-26"])
+
+    def test_yearly_second_sunday_of_march(self):
+        # Second Sunday of March (US DST start date): 2026-03-08,
+        # 2027-03-14, 2028-03-12.
+        r = run("2026-03-08T09:00",
+                "FREQ=YEARLY;BYMONTH=3;BYDAY=2SU;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-03-08", "2027-03-14",
+                                        "2028-03-12"])
+
+    def test_monthly_interval2_month_end_cluster(self):
+        # Every second month, days 29-31: January then March 2026,
+        # February skipped whole by INTERVAL, not by shortness.
+        r = run("2026-01-29T09:00",
+                "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=29,30,31;COUNT=6",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-29", "2026-01-30",
+                                        "2026-01-31", "2026-03-29",
+                                        "2026-03-30", "2026-03-31"])
+
 
 if __name__ == "__main__":
     unittest.main()

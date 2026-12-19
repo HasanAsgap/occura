@@ -777,5 +777,58 @@ class TestMixedByDay(unittest.TestCase):
             "2026-01-25", "2026-01-27", "2026-02-03"])
 
 
+class TestByLimitAndExpand(unittest.TestCase):
+    """RFC 5545 table: BYxxx limits or expands depending on FREQ."""
+
+    def test_daily_byday_and_bymonthday_limit(self):
+        # 2026-01-02 is a Friday; BYDAY limits DAILY to weekdays, so the
+        # weekend of Jan 3-4 is skipped, not counted.
+        r = run("2026-01-02T09:00",
+                "FREQ=DAILY;COUNT=6;BYDAY=MO,TU,WE,TH,FR", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-02", "2026-01-05", "2026-01-06", "2026-01-07",
+            "2026-01-08", "2026-01-09"])
+        # BYMONTHDAY=1,-1 limits DAILY to first/last day of each month
+        # (Feb 2026 has 28 days).
+        r = run("2026-01-31T09:00",
+                "FREQ=DAILY;COUNT=5;BYMONTHDAY=1,-1", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-31", "2026-02-01", "2026-02-28", "2026-03-01",
+            "2026-03-31"])
+
+    def test_bymonth_limits_monthly_and_weekly(self):
+        # BYMONTH limits MONTHLY: only Jan/Mar fire, other months are
+        # skipped without consuming COUNT.
+        r = run("2026-01-15T09:00",
+                "FREQ=MONTHLY;COUNT=5;BYMONTH=1,3", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-15", "2026-03-15", "2027-01-15", "2027-03-15",
+            "2028-01-15"])
+        # Combined with ordinal BYDAY: last Friday of Feb/Apr/Jun only
+        # (Apr 30 2026 is Thu -> last Fri 24th; Jun 30 Tue -> 26th;
+        # Feb 28 2027 Sun -> 26th).
+        r = run("2026-02-27T09:00",
+                "FREQ=MONTHLY;COUNT=4;BYDAY=-1FR;BYMONTH=2,4,6", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-02-27", "2026-04-24", "2026-06-26", "2027-02-26"])
+        # BYMONTH limits WEEKLY the same way: Mondays in January only.
+        r = run("2026-01-26T09:00",
+                "FREQ=WEEKLY;COUNT=5;BYMONTH=1", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-26", "2027-01-04", "2027-01-11", "2027-01-18",
+            "2027-01-25"])
+
+    def test_yearly_bymonthday_without_bymonth_expands_all_months(self):
+        # Without BYMONTH, BYMONTHDAY=-1 expands within the year: the
+        # last day of every month (2026 month lengths hand-checked).
+        r = run("2026-01-31T09:00",
+                "FREQ=YEARLY;COUNT=13;BYMONTHDAY=-1", tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-31", "2026-02-28", "2026-03-31", "2026-04-30",
+            "2026-05-31", "2026-06-30", "2026-07-31", "2026-08-31",
+            "2026-09-30", "2026-10-31", "2026-11-30", "2026-12-31",
+            "2027-01-31"])
+
+
 if __name__ == "__main__":
     unittest.main()

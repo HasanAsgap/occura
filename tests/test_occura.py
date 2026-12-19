@@ -210,6 +210,19 @@ class TestGoldenRfc(unittest.TestCase):
         self.assertEqual(locals_of(r),
                          ["2026-01-01", "2026-01-02", "2026-01-03"])
 
+    def test_until_floating_datetime_rejected(self):
+        # DTSTART always carries a zone, so a datetime UNTIL without Z is
+        # floating/ambiguous: rejected, never silently read as local time.
+        # The date form (whole local day) and the Z form stay valid.
+        with self.assertRaises(OccuraError) as cm:
+            run("2026-01-01T09:00", "FREQ=DAILY;UNTIL=20260103T090000",
+                tz="Asia/Jakarta")
+        self.assertEqual(cm.exception.code, "BAD_UNTIL")
+        r = run("2026-01-01T09:00", "FREQ=DAILY;UNTIL=20260103",
+                tz="Asia/Jakarta")
+        self.assertEqual(locals_of(r),
+                         ["2026-01-01", "2026-01-02", "2026-01-03"])
+
     def test_wkst_changes_weekly_interval_anchor(self):
         # DTSTART Sunday 2026-01-04. With WKST=SU the week starts that
         # Sunday; every 2 weeks BYDAY=MO gives Jan 5, Jan 19...
@@ -553,6 +566,7 @@ class TestHostileInput(unittest.TestCase):
         ("FREQ=DAILY;UNTIL=20260230", "BAD_DATE"),
         ("FREQ=DAILY;UNTIL=2026-01-01", "BAD_UNTIL"),
         ("FREQ=DAILY;UNTIL=20260101T250000Z", "BAD_DATE"),
+        ("FREQ=DAILY;UNTIL=20260101T090000", "BAD_UNTIL"),
         ("FREQ=DAILY;WKST=XX", "BAD_WKST"),
         ("FREQ=DAILY;BYMONTH=1,,2", "EMPTY_LIST_ITEM"),
         ("FREQ=DAILY;COUNT=+5x", "BAD_INTEGER"),

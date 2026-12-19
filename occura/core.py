@@ -88,7 +88,7 @@ class Rule:
     freq: str
     interval: int = 1
     count: int | None = None
-    until: object = None  # date | datetime (naive local or aware UTC)
+    until: object = None  # date (local day) | aware UTC datetime
     byday: tuple[ByDay, ...] = ()
     bymonthday: tuple[int, ...] = ()
     bymonth: tuple[int, ...] = ()
@@ -165,19 +165,20 @@ def _parse_until(text: str):
             return date(int(text[0:4]), int(text[4:6]), int(text[6:8]))
         except ValueError:
             _fail("BAD_DATE", f"UNTIL date {text!r} does not exist")
-    m = re.fullmatch(r"(\d{8})T(\d{6})(Z)?", text)
+    # A datetime UNTIL must be UTC (trailing Z): DTSTART always carries a
+    # zone in Occura, so a floating UNTIL datetime is ambiguous and is
+    # rejected loudly instead of being silently read as local wall time.
+    m = re.fullmatch(r"(\d{8})T(\d{6})Z", text)
     if not m:
-        _fail("BAD_UNTIL", "UNTIL must be YYYYMMDD, YYYYMMDDTHHMMSS or "
-                           "YYYYMMDDTHHMMSSZ")
+        _fail("BAD_UNTIL", "UNTIL must be YYYYMMDD (whole local day) or "
+                           "YYYYMMDDTHHMMSSZ (UTC instant)")
     d, t = m.group(1), m.group(2)
     try:
         naive = datetime(int(d[0:4]), int(d[4:6]), int(d[6:8]),
                          int(t[0:2]), int(t[2:4]), int(t[4:6]))
     except ValueError:
         _fail("BAD_DATE", f"UNTIL datetime {text!r} does not exist")
-    if m.group(3):
-        return naive.replace(tzinfo=timezone.utc)
-    return naive
+    return naive.replace(tzinfo=timezone.utc)
 
 
 def parse_rrule(text) -> Rule:
@@ -616,12 +617,10 @@ def _until_reached(rule: Rule, naive: datetime, utc: datetime | None) -> bool:
     until = rule.until
     if until is None:
         return False
-    if isinstance(until, datetime) and until.tzinfo is not None:
-        # UTC UNTIL compares instants; a gap/fold-rejected candidate has no
-        # instant, so compare its earlier interpretation conservatively.
-        return utc is not None and utc > until
     if isinstance(until, datetime):
-        return naive > until
+        # UTC UNTIL compares instants; a gap/fold-rejected candidate has no
+        # instant, so it is never past UNTIL by this check alone.
+        return utc is not None and utc > until
     return naive.date() > until  # date UNTIL: whole local day included
 
 

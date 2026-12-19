@@ -945,6 +945,24 @@ class TestByLimitAndExpand(unittest.TestCase):
         fold = [e for e in r["ledger"] if "RDATE" in e["reasons"]]
         self.assertIn("DST_FOLD_EARLIER", fold[0]["reasons"])
 
+    def test_year_overflow_stops_named_not_silent(self):
+        # COUNT=5 from 9999-12-30 can only yield 2 representable
+        # days; the shortfall must be named, not silently truncated.
+        r = run("9999-12-30T09:00", "FREQ=DAILY;COUNT=5", tz="UTC")
+        self.assertEqual(locals_of(r), ["9999-12-30", "9999-12-31"])
+        self.assertEqual(r["meta"]["stop_reason"], "YEAR_OVERFLOW")
+        self.assertTrue(r["meta"]["exhausted"])
+        self.assertFalse(r["meta"]["truncated_to_limit"])
+
+    def test_huge_interval_year_overflow_stops_named(self):
+        # INTERVAL=9999 pushes the second yearly period past 9999:
+        # one occurrence, named stop, no crash, no hang.
+        r = run("2026-01-01T09:00",
+                "FREQ=YEARLY;INTERVAL=9999;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-01"])
+        self.assertEqual(r["meta"]["stop_reason"], "YEAR_OVERFLOW")
+        self.assertEqual(r["meta"]["generated_by_rule"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

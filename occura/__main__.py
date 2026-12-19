@@ -13,11 +13,22 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 
 from .core import OccuraError, expand
 
 MAX_STDIN_CHARS = 65_536
+
+
+def _strict_limit(value: str) -> int:
+    # int() alone silently accepts "+3" and "1_0"; the RRULE parser
+    # rejects those spellings for COUNT/INTERVAL, so --limit does too.
+    if not re.fullmatch(r"[0-9]{1,10}", value):
+        raise argparse.ArgumentTypeError(
+            "limit must be unsigned decimal digits")
+    return int(value)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fold", choices=["earlier", "later", "reject"],
                         default=None,
                         help="DST fall-back policy (default earlier)")
-    parser.add_argument("--limit", type=int, default=None,
+    parser.add_argument("--limit", type=_strict_limit, default=None,
                         help="max occurrences returned, 1..10000 (default 100)")
     parser.add_argument("--spec", help="JSON spec file, or - for stdin")
     parser.add_argument("--format", choices=["text", "json"], default="text")
@@ -137,10 +148,18 @@ def main(argv=None) -> int:
     except OSError as exc:
         print(f"error [IO]: {exc.strerror or exc}", file=sys.stderr)
         return 2
-    if args.format == "json":
-        print(json.dumps(result, indent=2))
-    else:
-        print_text(result, args.ledger)
+    try:
+        if args.format == "json":
+            print(json.dumps(result, indent=2))
+        else:
+            print_text(result, args.ledger)
+    except BrokenPipeError:
+        # The consumer closed the pipe (e.g. `| head -1`): that is the
+        # caller's choice, not bad input. Silence the shutdown flush
+        # and exit cleanly instead of dumping a traceback.
+        devnull = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(devnull, sys.stdout.fileno())
+        return 0
     return 0
 
 

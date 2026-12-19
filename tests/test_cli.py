@@ -109,6 +109,28 @@ class TestCli(unittest.TestCase):
         self.assertIn("DUPLICATE_KEY", p.stderr)
         self.assertNotIn("Traceback", p.stderr)
 
+    def test_limit_spelling_is_strict(self):
+        # int() accepts "+3"/"1_0" silently; COUNT=+2 is rejected in
+        # the RRULE, so --limit rejects the same spellings.
+        for bad in ("+3", "1_0", "-1", "3.0", " 3"):
+            p = cli("--dtstart", "2026-01-01T09:00", "--tz", "UTC",
+                    "--rrule", "FREQ=DAILY;COUNT=5", "--limit", bad)
+            self.assertEqual(p.returncode, 2, bad)
+            self.assertNotIn("Traceback", p.stderr)
+
+    def test_broken_pipe_no_traceback(self):
+        # Piping into `head` closes stdout early; that is the caller's
+        # choice, not bad input, and must not dump a traceback.
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "occura", "--dtstart",
+             "2026-01-01T09:00", "--tz", "UTC", "--rrule",
+             "FREQ=DAILY;COUNT=10000", "--limit", "10000"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        proc.stdout.close()
+        stderr = proc.stderr.read()
+        self.assertEqual(proc.wait(timeout=30), 0)
+        self.assertNotIn("Traceback", stderr)
+
     def test_missing_spec_file(self):
         p = cli("--spec", "does-not-exist.json")
         self.assertEqual(p.returncode, 2)

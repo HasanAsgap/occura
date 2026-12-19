@@ -903,7 +903,12 @@ def expand(spec) -> dict:
         seen_instants.update(saved_seen)
         if dtstart_entry is not None:
             ledger.insert(0, dtstart_entry)
-        generated += 1
+        # DTSTART takes a COUNT slot already counted above when the
+        # rule filled COUNT (the dropped occurrence above); only count
+        # it as newly generated when COUNT was not already reached,
+        # so generated_by_rule never exceeds COUNT.
+        if rule.count is None or generated < rule.count:
+            generated += 1
 
     # RDATEs join the set after the rule; they do not consume COUNT.
     # UNTIL bounds RRULE generation only (RFC 5545 3.8.5.3), so an RDATE

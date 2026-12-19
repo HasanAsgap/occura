@@ -901,6 +901,22 @@ class TestByLimitAndExpand(unittest.TestCase):
                 tz="UTC")
         self.assertEqual(locals_of(r), ["2026-01-15", "2027-01-15"])
 
+    def test_generated_by_rule_never_exceeds_count(self):
+        # DTSTART (Mon 2026-01-05) does not match BYSETPOS=-1 over
+        # Mon-Fri, so it is inserted at the head and consumes one
+        # COUNT slot: Fridays Jan 9/16 stay, Jan 23 is dropped, and
+        # meta must report generated_by_rule == COUNT, not COUNT+1.
+        r = run("2026-01-05T09:00",
+                "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=3",
+                tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-01-05", "2026-01-09", "2026-01-16"])
+        self.assertEqual(r["meta"]["generated_by_rule"], 3)
+        self.assertEqual(r["meta"]["returned"], 3)
+        dropped = [e for e in r["ledger"]
+                   if "COUNT_CONSUMED_BY_DTSTART" in e["reasons"]]
+        self.assertEqual(len(dropped), 1)
+
     def test_utc_instant_zero_padded_below_year_1000(self):
         # Local side prints 0001-01-01; the UTC instant must match
         # that width instead of strftime's unpadded 1-01-01...Z.

@@ -994,6 +994,21 @@ class TestByLimitAndExpand(unittest.TestCase):
                                         "2026-02-28", "2027-02-28",
                                         "2028-02-29"])
 
+    def test_yearly_53rd_monday_only_in_53_monday_years(self):
+        # 2029 and 2035 have 53 Mondays (last: Dec 31); 2030-2034
+        # have 52, so BYDAY=53MO skips them and must say so.
+        r = run("2029-12-31T09:00", "FREQ=YEARLY;BYDAY=53MO;COUNT=2",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2029-12-31", "2035-12-31"])
+        self.assertTrue(any("2030 has no Monday #53" in n
+                            for n in r["notes"]))
+
+    def test_yearly_last_monday_negative_ordinal(self):
+        # Last Monday of 2026 is Dec 28; of 2027, Dec 27.
+        r = run("2026-12-28T09:00", "FREQ=YEARLY;BYDAY=-1MO;COUNT=2",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-12-28", "2027-12-27"])
+
     def test_monthly_first_weekday_bysetpos_1(self):
         # First weekday of each month in early 2026: Thu Jan 1,
         # Mon Feb 2, Mon Mar 2, Wed Apr 1.

@@ -886,6 +886,21 @@ class TestByLimitAndExpand(unittest.TestCase):
             "2027-01-31"])
 
 
+    def test_yearly_bysetpos_selects_within_year_set(self):
+        # BYSETPOS positions are taken inside one FREQ period's
+        # candidate set (RFC 5545 3.3.10): for YEARLY that set spans
+        # the whole year, so -1 over {Jan 15, Feb 15} is Feb 15 and
+        # 1 is Jan 15, every year -- not one pick per month.
+        r = run("2026-02-15T09:00",
+                "FREQ=YEARLY;BYMONTH=1,2;BYMONTHDAY=15;BYSETPOS=-1;COUNT=3",
+                tz="UTC")
+        self.assertEqual(locals_of(r),
+                         ["2026-02-15", "2027-02-15", "2028-02-15"])
+        r = run("2026-01-15T09:00",
+                "FREQ=YEARLY;BYMONTH=1,2;BYMONTHDAY=15;BYSETPOS=1;COUNT=2",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-15", "2027-01-15"])
+
     def test_utc_instant_zero_padded_below_year_1000(self):
         # Local side prints 0001-01-01; the UTC instant must match
         # that width instead of strftime's unpadded 1-01-01...Z.

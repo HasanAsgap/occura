@@ -1018,6 +1018,26 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-01-01", "2026-02-02",
                                         "2026-03-02", "2026-04-01"])
 
+    def test_monthly_bymonthday_31_skips_short_months(self):
+        # Only 31-day months match; Feb/Apr/Jun 2026 are noted, not
+        # silently clamped to their last day.
+        r = run("2026-01-31T09:00",
+                "FREQ=MONTHLY;COUNT=4;BYMONTHDAY=31", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-31", "2026-03-31",
+                                        "2026-05-31", "2026-07-31"])
+        self.assertTrue(any("2026-02-31 does not exist" in n
+                            for n in r["notes"]))
+
+    def test_monthly_bymonthday_minus31_is_first_of_31_day_months(self):
+        # Day -31 exists only in 31-day months, where it is the 1st;
+        # February 2026 (28 days) is noted and skipped.
+        r = run("2026-01-01T09:00",
+                "FREQ=MONTHLY;COUNT=4;BYMONTHDAY=-31", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-01", "2026-03-01",
+                                        "2026-05-01", "2026-07-01"])
+        self.assertTrue(any("2026-02 day -31 does not exist" in n
+                            for n in r["notes"]))
+
 
 if __name__ == "__main__":
     unittest.main()

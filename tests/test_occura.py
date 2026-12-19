@@ -1385,6 +1385,30 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-01-06", "2026-03-24",
                                         "2026-06-09", "2026-08-25"])
 
+    def test_yearly_last_sunday_of_april(self):
+        # Last Sunday of April: 2026-04-26, 2027-04-25,
+        # 2028-04-30 -- verified against the calendar module.
+        r = run("2026-04-26T09:00",
+                "FREQ=YEARLY;BYMONTH=4;BYDAY=-1SU;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-04-26", "2027-04-25",
+                                        "2028-04-30"])
+
+    def test_monthly_fifth_friday_skips_short_months(self):
+        # Fifth Friday exists only in some months of 2026:
+        # Jan 30, May 29, Jul 31, Oct 30 -- months without one
+        # are skipped, never clamped to the fourth Friday.
+        r = run("2026-01-30T09:00", "FREQ=MONTHLY;BYDAY=5FR;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-30", "2026-05-29",
+                                        "2026-07-31", "2026-10-30"])
+
+    def test_weekly_interval13_wednesday(self):
+        # Every thirteenth Wednesday from 2026-01-07 (quarterly).
+        r = run("2026-01-07T09:00",
+                "FREQ=WEEKLY;INTERVAL=13;BYDAY=WE;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-07", "2026-04-08",
+                                        "2026-07-08", "2026-10-07"])
+
 
 if __name__ == "__main__":
     unittest.main()

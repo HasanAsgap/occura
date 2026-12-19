@@ -483,7 +483,8 @@ def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
     return sorted(set(out))
 
 
-def _apply_bysetpos(candidates: list[date], bysetpos, notes) -> list[date]:
+def _apply_bysetpos(candidates: list[date], bysetpos, notes,
+                    dropped=None) -> list[date]:
     if not bysetpos:
         return candidates
     picked = []
@@ -494,10 +495,16 @@ def _apply_bysetpos(candidates: list[date], bysetpos, notes) -> list[date]:
         else:
             notes.append(f"BYSETPOS={pos} has no candidate in this period "
                          f"({len(candidates)} available); skipped")
-    return sorted(set(picked))
+    picked = sorted(set(picked))
+    if dropped is not None:
+        # Ledger completeness: a candidate BYSETPOS drops is still a
+        # generated candidate, so the caller records why it vanished.
+        dropped.extend(d for d in candidates if d not in picked)
+    return picked
 
 
-def _period_candidates(rule: Rule, start: datetime, index: int, notes):
+def _period_candidates(rule: Rule, start: datetime, index: int, notes,
+                       dropped=None):
     """Candidate dates for period `index` (0-based), or None when the
     period start is beyond any plausible bound (year overflow)."""
     start_date = start.date()
@@ -515,7 +522,7 @@ def _period_candidates(rule: Rule, start: datetime, index: int, notes):
             if rule.byday and day.weekday() not in {b.weekday
                                                    for b in rule.byday}:
                 return []
-            return _apply_bysetpos([day], rule.bysetpos, notes)
+            return _apply_bysetpos([day], rule.bysetpos, notes, dropped)
 
         if rule.freq == "WEEKLY":
             # Anchor: the WKST-starting week that contains DTSTART.
@@ -544,7 +551,7 @@ def _period_candidates(rule: Rule, start: datetime, index: int, notes):
                     if day.day not in wanted:
                         continue
                 days.append(day)
-            return _apply_bysetpos(sorted(days), rule.bysetpos, notes)
+            return _apply_bysetpos(sorted(days), rule.bysetpos, notes, dropped)
 
         if rule.freq == "MONTHLY":
             total = (start.year * 12 + (start.month - 1)
@@ -556,14 +563,14 @@ def _period_candidates(rule: Rule, start: datetime, index: int, notes):
             if rule.bymonth and month not in rule.bymonth:
                 return []
             days = _month_candidates(year, month, rule, start.day, notes)
-            return _apply_bysetpos(days, rule.bysetpos, notes)
+            return _apply_bysetpos(days, rule.bysetpos, notes, dropped)
 
         # YEARLY
         year = start.year + index * rule.interval
         if year > 9999:
             return None
         days = _year_candidates(year, rule, start_date, notes)
-        return _apply_bysetpos(days, rule.bysetpos, notes)
+        return _apply_bysetpos(days, rule.bysetpos, notes, dropped)
     except (OverflowError, ValueError):
         return None
 
@@ -699,7 +706,9 @@ def expand(spec) -> dict:
             stop_reason = "PERIOD_CAP"
             break
         period_notes: list[str] = []
-        candidates = _period_candidates(rule, start, index, period_notes)
+        period_dropped: list[date] = []
+        candidates = _period_candidates(rule, start, index, period_notes,
+                                        period_dropped)
         # A never-matching rule scans to the year cap; its per-period
         # notes must not grow unbounded (95k identical lines). Identical
         # notes collapse to one line; distinct notes are capped.
@@ -715,7 +724,20 @@ def expand(spec) -> dict:
             break
         stop = False
         generated_before = generated
-        for day in candidates:
+        for day in period_dropped:
+            naive = datetime.combine(day, wall_time)
+            scanned += 1
+            if scanned > MAX_CANDIDATES:
+                stop_reason = "CANDIDATE_CAP"
+                stop = True
+                break
+            reasons = ["BYSETPOS_EXCLUDED"]
+            if naive < start:
+                reasons.append("BEFORE_DTSTART")
+            ledger.append(LedgerEntry(
+                candidate_local=naive.isoformat(), status="excluded",
+                reasons=reasons))
+        for day in candidates if not stop else []:
             naive = datetime.combine(day, wall_time)
             scanned += 1
             if scanned > MAX_CANDIDATES:

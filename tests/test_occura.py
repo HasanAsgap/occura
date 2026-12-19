@@ -101,6 +101,35 @@ class TestGoldenRfc(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-01-30", "2026-02-27",
                                         "2026-03-31", "2026-04-30"])
 
+    def test_bysetpos_dropped_candidates_are_ledgered(self):
+        # BYSETPOS selects from the full first week (Sun 12 Apr is pos 1,
+        # dropped BEFORE_DTSTART; Fri 17 pos 2). Sat 18 Apr is generated
+        # then dropped by BYSETPOS: the ledger must say so, and the drop
+        # must not consume COUNT.
+        r = run("2026-04-13T09:00",
+                "FREQ=WEEKLY;BYDAY=SU,SA,FR;BYSETPOS=1,2;WKST=SU;COUNT=6",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-04-13", "2026-04-17",
+                                        "2026-04-19", "2026-04-24",
+                                        "2026-04-26", "2026-05-01"])
+        dropped = [e["candidate_local"][:10] for e in r["ledger"]
+                   if "BYSETPOS_EXCLUDED" in e["reasons"]]
+        self.assertEqual(dropped[:3],
+                         ["2026-04-18", "2026-04-25", "2026-05-02"])
+        self.assertTrue(all(e["status"] == "excluded" for e in r["ledger"]
+                            if "BYSETPOS_EXCLUDED" in e["reasons"]))
+
+    def test_bysetpos_monthly_drops_ledgered_not_counted(self):
+        r = run("2026-01-30T09:00",
+                "FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-30", "2026-02-27",
+                                        "2026-03-31", "2026-04-30"])
+        dropped = [e for e in r["ledger"]
+                   if "BYSETPOS_EXCLUDED" in e["reasons"]]
+        # Every other weekday of Jan-Apr 2026 is explained, none counted.
+        self.assertGreater(len(dropped), 60)
+
     def test_yearly_byday_ordinal_within_year(self):
         # 20th Monday of 2026 is 18 May; of 2027 is 17 May.
         r = run("2026-05-18T09:00", "FREQ=YEARLY;BYDAY=20MO;COUNT=2",

@@ -168,6 +168,36 @@ class TestGoldenRfc(unittest.TestCase):
                          ["2024-02-29", "2028-02-29", "2032-02-29"])
         self.assertTrue(any("does not exist" in n for n in r["notes"]))
 
+    def test_nonexistent_dates_are_ledgered_not_counted(self):
+        # Feb 29 in common years / Apr 31: the nominal candidate must
+        # appear in the ledger as excluded, not only in a prose note,
+        # and must not consume COUNT.
+        r = run("2024-02-29T09:00", "FREQ=YEARLY;COUNT=2", tz="UTC")
+        self.assertEqual(locals_of(r), ["2024-02-29", "2028-02-29"])
+        vanished = [e["candidate_local"][:10] for e in r["ledger"]
+                    if "NONEXISTENT_DATE" in e["reasons"]]
+        self.assertEqual(vanished, ["2025-02-29", "2026-02-29",
+                                    "2027-02-29"])
+        r = run("2026-01-31T09:00",
+                "FREQ=MONTHLY;BYMONTHDAY=31;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-31", "2026-03-31",
+                                        "2026-05-31"])
+        vanished = [e["candidate_local"][:10] for e in r["ledger"]
+                    if "NONEXISTENT_DATE" in e["reasons"]]
+        self.assertEqual(vanished, ["2026-02-31", "2026-04-31"])
+
+    def test_absent_ordinal_byday_is_noted_not_silent(self):
+        # Apr/May 2026 have four Mondays: the missing 5th Monday is
+        # normal RFC behaviour, but the output must say it was skipped.
+        r = run("2026-03-30T09:00", "FREQ=MONTHLY;BYDAY=5MO;COUNT=3",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-03-30", "2026-06-29",
+                                        "2026-08-31"])
+        self.assertTrue(any("2026-04 has no Monday #5" in n
+                            for n in r["notes"]))
+        self.assertTrue(any("2026-05 has no Monday #5" in n
+                            for n in r["notes"]))
+
     def test_monthly_31st_skips_short_months(self):
         r = run("2026-01-31T09:00", "FREQ=MONTHLY;COUNT=4", tz="UTC")
         self.assertEqual(locals_of(r), ["2026-01-31", "2026-03-31",

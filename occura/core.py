@@ -373,7 +373,8 @@ def _month_days(year: int, month: int) -> int:
     return calendar.monthrange(year, month)[1]
 
 
-def _dates_from_bymonthday(year: int, month: int, monthdays, ledger_notes):
+def _dates_from_bymonthday(year: int, month: int, monthdays, ledger_notes,
+                           vanished=None):
     out = []
     last = _month_days(year, month)
     for md in monthdays:
@@ -382,12 +383,26 @@ def _dates_from_bymonthday(year: int, month: int, monthdays, ledger_notes):
             out.append(date(year, month, day))
         else:
             ledger_notes.append(
-                f"{year:04d}-{month:02d}-{abs(md):02d} does not exist "
+                f"{year:04d}-{month:02d}-{md:02d} does not exist "
+                f"(month has {last} days); skipped" if md > 0 else
+                f"{year:04d}-{month:02d} day {md} does not exist "
                 f"(month has {last} days); skipped")
+            if vanished is not None:
+                # Ledger completeness: the nominal candidate is recorded
+                # as excluded, not left only in a prose note. A negative
+                # monthday has no nominal calendar date, so name the
+                # selector instead of inventing one.
+                vanished.append(
+                    f"{year:04d}-{month:02d}-{md:02d}" if md > 0 else
+                    f"{year:04d}-{month:02d} day {md}")
     return out
 
 
-def _dates_from_byday_in_month(year: int, month: int, byday):
+_WEEKDAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday",
+                  "Friday", "Saturday", "Sunday")
+
+
+def _dates_from_byday_in_month(year: int, month: int, byday, notes=None):
     out = []
     last = _month_days(year, month)
     for item in byday:
@@ -399,34 +414,46 @@ def _dates_from_byday_in_month(year: int, month: int, byday):
             out.append(date(year, month, matches[item.ordinal - 1]))
         elif item.ordinal < 0 and abs(item.ordinal) <= len(matches):
             out.append(date(year, month, matches[item.ordinal]))
-        # An ordinal that does not occur this month yields nothing; that is
-        # normal RFC behaviour, not an error.
+        elif notes is not None:
+            # An ordinal that does not occur this month (5th Monday in a
+            # four-Monday month) is normal RFC behaviour, not an error --
+            # but it must not vanish silently either.
+            notes.append(
+                f"{year:04d}-{month:02d} has no "
+                f"{_WEEKDAY_NAMES[item.weekday]} #{item.ordinal} "
+                f"({len(matches)} in month); skipped")
     return out
 
 
 def _month_candidates(year: int, month: int, rule: Rule, default_day: int,
-                      notes) -> list[date]:
+                      notes, vanished=None) -> list[date]:
     has_md = bool(rule.bymonthday)
     has_bd = bool(rule.byday)
     if has_md and has_bd:
         # RFC 5545 Friday-the-13th rule: both present means intersection.
         md_dates = set(_dates_from_bymonthday(year, month,
-                                              rule.bymonthday, notes))
-        bd_dates = set(_dates_from_byday_in_month(year, month, rule.byday))
+                                              rule.bymonthday, notes,
+                                              vanished))
+        bd_dates = set(_dates_from_byday_in_month(year, month, rule.byday,
+                                                  notes))
         return sorted(md_dates & bd_dates)
     if has_md:
         return sorted(set(_dates_from_bymonthday(
-            year, month, rule.bymonthday, notes)))
+            year, month, rule.bymonthday, notes, vanished)))
     if has_bd:
-        return sorted(set(_dates_from_byday_in_month(year, month, rule.byday)))
+        return sorted(set(_dates_from_byday_in_month(year, month, rule.byday,
+                                                     notes)))
     if default_day <= _month_days(year, month):
         return [date(year, month, default_day)]
     notes.append(f"{year:04d}-{month:02d}-{default_day:02d} does not exist; "
                  "skipped")
+    if vanished is not None:
+        vanished.append(f"{year:04d}-{month:02d}-{default_day:02d}")
     return []
 
 
-def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
+def _year_candidates(year: int, rule: Rule, start: date, notes,
+                     vanished=None) -> list[date]:
     months = rule.bymonth or tuple(range(1, 13))
     has_md = bool(rule.bymonthday)
     has_bd = bool(rule.byday)
@@ -443,6 +470,9 @@ def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
                 notes.append(
                     f"{year:04d}-{month:02d}-{start.day:02d} does "
                     "not exist (leap day in a common year); skipped")
+                if vanished is not None:
+                    vanished.append(
+                        f"{year:04d}-{month:02d}-{start.day:02d}")
         return sorted(out)
 
     if ordinal_bd and not rule.bymonth:
@@ -460,6 +490,10 @@ def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
                 out.append(matches[item.ordinal - 1])
             elif item.ordinal < 0 and abs(item.ordinal) <= len(matches):
                 out.append(matches[item.ordinal])
+            else:
+                notes.append(
+                    f"{year:04d} has no {_WEEKDAY_NAMES[item.weekday]} "
+                    f"#{item.ordinal} ({len(matches)} in year); skipped")
         for item in plain:
             day = date(year, 1, 1)
             day += timedelta(days=(item.weekday - day.weekday()) % 7)
@@ -472,13 +506,14 @@ def _year_candidates(year: int, rule: Rule, start: date, notes) -> list[date]:
             md_dates = set()
             for month in range(1, 13):
                 md_dates.update(_dates_from_bymonthday(
-                    year, month, rule.bymonthday, notes))
+                    year, month, rule.bymonthday, notes, vanished))
             out = [d for d in out if d in md_dates]
         return sorted(set(out))
 
     out: list[date] = []
     for month in months:
-        out.extend(_month_candidates(year, month, rule, start.day, notes)
+        out.extend(_month_candidates(year, month, rule, start.day, notes,
+                                     vanished)
                    if (has_md or has_bd) else [])
     return sorted(set(out))
 
@@ -504,7 +539,7 @@ def _apply_bysetpos(candidates: list[date], bysetpos, notes,
 
 
 def _period_candidates(rule: Rule, start: datetime, index: int, notes,
-                       dropped=None):
+                       dropped=None, vanished=None):
     """Candidate dates for period `index` (0-based), or None when the
     period start is beyond any plausible bound (year overflow)."""
     start_date = start.date()
@@ -562,14 +597,15 @@ def _period_candidates(rule: Rule, start: datetime, index: int, notes,
                 return None
             if rule.bymonth and month not in rule.bymonth:
                 return []
-            days = _month_candidates(year, month, rule, start.day, notes)
+            days = _month_candidates(year, month, rule, start.day, notes,
+                                     vanished)
             return _apply_bysetpos(days, rule.bysetpos, notes, dropped)
 
         # YEARLY
         year = start.year + index * rule.interval
         if year > 9999:
             return None
-        days = _year_candidates(year, rule, start_date, notes)
+        days = _year_candidates(year, rule, start_date, notes, vanished)
         return _apply_bysetpos(days, rule.bysetpos, notes, dropped)
     except (OverflowError, ValueError):
         return None
@@ -707,8 +743,9 @@ def expand(spec) -> dict:
             break
         period_notes: list[str] = []
         period_dropped: list[date] = []
+        period_vanished: list[str] = []
         candidates = _period_candidates(rule, start, index, period_notes,
-                                        period_dropped)
+                                        period_dropped, period_vanished)
         # A never-matching rule scans to the year cap; its per-period
         # notes must not grow unbounded (95k identical lines). Identical
         # notes collapse to one line; distinct notes are capped.
@@ -737,6 +774,19 @@ def expand(spec) -> dict:
             ledger.append(LedgerEntry(
                 candidate_local=naive.isoformat(), status="excluded",
                 reasons=reasons))
+        for nominal in period_vanished if not stop else []:
+            scanned += 1
+            if scanned > MAX_CANDIDATES:
+                stop_reason = "CANDIDATE_CAP"
+                stop = True
+                break
+            reasons = ["NONEXISTENT_DATE"]
+            if " day " not in nominal and nominal < start.date().isoformat():
+                reasons.append("BEFORE_DTSTART")
+            ledger.append(LedgerEntry(
+                candidate_local=f"{nominal}T{wall_time.isoformat()}"
+                if " day " not in nominal else nominal,
+                status="excluded", reasons=reasons))
         for day in candidates if not stop else []:
             naive = datetime.combine(day, wall_time)
             scanned += 1

@@ -232,6 +232,36 @@ class TestGoldenRfc(unittest.TestCase):
         self.assertEqual(locals_of(r),
                          ["2026-01-04", "2026-01-05", "2026-01-19"])
 
+    def test_wkst_flips_monday_sunday_pairing(self):
+        # DTSTART Monday 2026-01-05, every 2 weeks on MO+SU.
+        # WKST=MO: weeks start Jan 5 / Jan 19 / Feb 2, so each pair is
+        # Monday then the Sunday six days later.
+        r = run("2026-01-05T09:00",
+                "FREQ=WEEKLY;INTERVAL=2;COUNT=6;BYDAY=MO,SU;WKST=MO",
+                tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-05", "2026-01-11", "2026-01-19",
+            "2026-01-25", "2026-02-02", "2026-02-08"])
+        # WKST=SU: the first week starts Sun Jan 4 (before DTSTART, so
+        # that Sunday is out); interval weeks start Jan 18 / Feb 1 /
+        # Feb 15, so each pair is Sunday then the next day's Monday.
+        r = run("2026-01-05T09:00",
+                "FREQ=WEEKLY;INTERVAL=2;COUNT=6;BYDAY=MO,SU;WKST=SU",
+                tz="UTC")
+        self.assertEqual(locals_of(r), [
+            "2026-01-05", "2026-01-18", "2026-01-19",
+            "2026-02-01", "2026-02-02", "2026-02-15"])
+
+    def test_until_before_dtstart_is_empty_but_explained(self):
+        # UNTIL earlier than DTSTART: no occurrences, and the ledger
+        # names DTSTART itself as excluded PAST_UNTIL, never silent.
+        r = run("2026-01-05T09:00", "FREQ=DAILY;UNTIL=20260101", tz="UTC")
+        self.assertEqual(r["occurrences"], [])
+        self.assertEqual(r["meta"]["stop_reason"], "UNTIL_REACHED")
+        self.assertEqual(len(r["ledger"]), 1)
+        self.assertEqual(r["ledger"][0]["status"], "excluded")
+        self.assertIn("PAST_UNTIL", r["ledger"][0]["reasons"])
+
 
     def test_weekly_bymonthday_limits_whole_week(self):
         # No BYDAY: BYMONTHDAY limits all 7 days of each week, it does

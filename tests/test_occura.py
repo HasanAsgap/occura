@@ -1067,6 +1067,25 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-01-01", "2027-01-01",
                                         "2028-01-03", "2029-01-01"])
 
+    def test_ledger_is_chronological_with_bysetpos_drops(self):
+        # The ledger is the audit trail: entries must read in candidate
+        # order, not generation order. BYSETPOS drops (Tue-Fri) belong
+        # after the Monday they lost to, not before it.
+        r = run("2026-01-26T09:00",
+                "FREQ=WEEKLY;COUNT=3;BYDAY=MO,TU,WE,TH,FR;"
+                "BYMONTH=2;BYSETPOS=1", tz="UTC")
+        cands = [e["candidate_local"] for e in r["ledger"]]
+        self.assertEqual(cands, sorted(cands))
+
+    def test_ledger_is_chronological_with_early_rdate(self):
+        # An RDATE before DTSTART joins the set; its ledger entry must
+        # sort to its own date, not trail the whole rule expansion.
+        r = run("2026-01-10T09:00", "FREQ=DAILY;COUNT=3", tz="UTC",
+                rdates=["2026-01-01T09:00"])
+        cands = [e["candidate_local"] for e in r["ledger"]]
+        self.assertEqual(cands, sorted(cands))
+        self.assertEqual(cands[0], "2026-01-01T09:00:00")
+
     def test_yearly_february_last_sunday(self):
         # Last Sunday of February: 2026-02-22, 2027-02-28,
         # 2028-02-27 (leap year, Feb 29 is a Tuesday), 2029-02-25.

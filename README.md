@@ -52,7 +52,7 @@ subset`). Bad input never produces a traceback.
 python3 -m unittest discover -s tests -v
 ```
 
-103 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
+105 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
 Berlin, Lord Howe's 30-minute shift, Apia's skipped day in 2011,
 Kathmandu's +05:45, Chatham's +13:45, Santiago's midnight
 transitions, Casablanca's negative-DST Ramadan), 45+ hostile rules and 15 hostile specs each checked
@@ -111,6 +111,9 @@ libraries hide are stated here and covered by tests:
   instead of being silently read as local wall time.
 - Invalid dates (31 Feb, leap day in a common year) are skipped with a
   note in the ledger output, never rolled into the next month.
+- **The ledger reads in candidate order**, not generation order:
+  BYSETPOS drops, vanished dates, early RDATEs and a non-matching
+  DTSTART all sort to their own date in the audit trail.
 - **`limit` truncation is named in the ledger**: occurrences cut by
   `limit` become `excluded` with reason `TRUNCATED_TO_LIMIT`, never
   left as `included` while absent from the returned set.

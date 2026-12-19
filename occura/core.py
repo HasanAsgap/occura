@@ -942,6 +942,13 @@ def expand(spec) -> dict:
                 entry.status = "excluded"
                 entry.reasons = entry.reasons + ["TRUNCATED_TO_LIMIT"]
 
+    # The ledger is an audit trail, so it reads in candidate order.
+    # Generation order is not candidate order: BYSETPOS drops and
+    # vanished dates are recorded before their period's picks, RDATEs
+    # after the whole rule, and a non-matching DTSTART is inserted at
+    # the head. A stable sort keeps same-candidate entries (rule vs
+    # RDATE vs EXDATE) in the order they were decided.
+    ledger.sort(key=lambda entry: entry.candidate_local)
     return {
         "occurrences": occurrences,
         "ledger": [entry.as_dict() for entry in ledger],

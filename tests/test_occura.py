@@ -1271,6 +1271,31 @@ class TestByLimitAndExpand(unittest.TestCase):
                                         "2026-01-09", "2026-02-02",
                                         "2026-02-04", "2026-02-06"])
 
+    def test_yearly_first_monday_of_september(self):
+        # First Monday of September: 2026-09-07, 2027-09-06,
+        # 2028-09-04 -- verified against the calendar module.
+        r = run("2026-09-07T09:00",
+                "FREQ=YEARLY;BYMONTH=9;BYDAY=1MO;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-09-07", "2027-09-06",
+                                        "2028-09-04"])
+
+    def test_monthly_fourth_last_thursday(self):
+        # Fourth-to-last Thursday Jan-Apr 2026: 8, 5, 5, 9.
+        r = run("2026-01-08T09:00", "FREQ=MONTHLY;BYDAY=-4TH;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-08", "2026-02-05",
+                                        "2026-03-05", "2026-04-09"])
+
+    def test_weekly_interval3_weekend(self):
+        # Every third week Sat/Sun from 2026-01-03: two whole
+        # weekends are skipped between each kept weekend.
+        r = run("2026-01-03T09:00",
+                "FREQ=WEEKLY;INTERVAL=3;BYDAY=SA,SU;COUNT=6",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-03", "2026-01-04",
+                                        "2026-01-24", "2026-01-25",
+                                        "2026-02-14", "2026-02-15"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1056,6 +1056,25 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-01-30", "2026-02-27",
                                         "2026-03-31", "2026-04-30"])
 
+    def test_yearly_first_weekday_bysetpos_spans_expanded_months(self):
+        # BYSETPOS=1 over the YEARLY candidate set (weekdays of Jan and
+        # Jul): one pick per year, the first weekday of January -- not
+        # one per expanded month. 2026-01-01 Thu, 2027-01-01 Fri,
+        # 2028-01-01 Sat so Mon 2028-01-03, 2029-01-01 Mon.
+        r = run("2026-01-01T09:00",
+                "FREQ=YEARLY;BYMONTH=1,7;BYDAY=MO,TU,WE,TH,FR;"
+                "BYSETPOS=1;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-01", "2027-01-01",
+                                        "2028-01-03", "2029-01-01"])
+
+    def test_yearly_february_last_sunday(self):
+        # Last Sunday of February: 2026-02-22, 2027-02-28,
+        # 2028-02-27 (leap year, Feb 29 is a Tuesday), 2029-02-25.
+        r = run("2026-02-22T09:00",
+                "FREQ=YEARLY;BYMONTH=2;BYDAY=-1SU;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-02-22", "2027-02-28",
+                                        "2028-02-27", "2029-02-25"])
+
 
 if __name__ == "__main__":
     unittest.main()

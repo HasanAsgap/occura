@@ -34,12 +34,12 @@ def build_parser() -> argparse.ArgumentParser:
                         help="extra local wall time to add (repeatable)")
     parser.add_argument("--gap", choices=["reject", "shift_forward",
                                           "shift_backward"],
-                        default="shift_forward",
+                        default=None,
                         help="DST spring-forward policy (default shift_forward)")
     parser.add_argument("--fold", choices=["earlier", "later", "reject"],
-                        default="earlier",
+                        default=None,
                         help="DST fall-back policy (default earlier)")
-    parser.add_argument("--limit", type=int, default=100,
+    parser.add_argument("--limit", type=int, default=None,
                         help="max occurrences returned, 1..10000 (default 100)")
     parser.add_argument("--spec", help="JSON spec file, or - for stdin")
     parser.add_argument("--format", choices=["text", "json"], default="text")
@@ -48,8 +48,31 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _no_duplicate_keys(pairs):
+    spec = {}
+    for key, value in pairs:
+        if key in spec:
+            raise OccuraError("DUPLICATE_KEY",
+                              f"duplicate key {key!r} in spec JSON")
+        spec[key] = value
+    return spec
+
+
 def load_spec(args) -> dict:
     if args.spec:
+        # A spec file plus input flags is ambiguous: silently ignoring
+        # either source would expand a different recurrence than the
+        # one the caller asked for. Output flags stay allowed.
+        conflicting = [name for name, value in (
+            ("--dtstart", args.dtstart), ("--tz", args.tz),
+            ("--rrule", args.rrule), ("--exdate", args.exdate),
+            ("--rdate", args.rdate), ("--gap", args.gap),
+            ("--fold", args.fold), ("--limit", args.limit),
+        ) if value not in (None, [])]
+        if conflicting:
+            raise OccuraError(
+                "CONFLICTING_INPUT",
+                f"--spec cannot be combined with {', '.join(conflicting)}")
         try:
             if args.spec == "-":
                 raw = sys.stdin.read(MAX_STDIN_CHARS + 1)
@@ -62,7 +85,7 @@ def load_spec(args) -> dict:
         if len(raw) > MAX_STDIN_CHARS:
             raise OccuraError("INPUT_TOO_LARGE", "spec is too large")
         try:
-            spec = json.loads(raw)
+            spec = json.loads(raw, object_pairs_hook=_no_duplicate_keys)
         except json.JSONDecodeError as exc:
             raise OccuraError("BAD_JSON", f"spec is not valid JSON: {exc.msg}")
         if not isinstance(spec, dict):
@@ -75,7 +98,9 @@ def load_spec(args) -> dict:
     return {
         "dtstart": args.dtstart, "tz": args.tz, "rrule": args.rrule,
         "exdates": args.exdate, "rdates": args.rdate,
-        "gap": args.gap, "fold": args.fold, "limit": args.limit,
+        "gap": args.gap or "shift_forward",
+        "fold": args.fold or "earlier",
+        "limit": 100 if args.limit is None else args.limit,
     }
 
 

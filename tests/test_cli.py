@@ -83,6 +83,32 @@ class TestCli(unittest.TestCase):
         self.assertIn("BAD_ENCODING", p.stderr)
         self.assertNotIn("Traceback", p.stderr)
 
+    def test_spec_plus_input_flags_conflict(self):
+        # --spec with input flags used to silently ignore the flags and
+        # expand the file's recurrence instead of the requested one.
+        spec = json.dumps({"dtstart": "2026-01-01T09:00", "tz": "UTC",
+                           "rrule": "FREQ=DAILY;COUNT=2"})
+        for extra in (("--dtstart", "2027-06-01T09:00"),
+                      ("--limit", "0"), ("--gap", "reject")):
+            p = cli("--spec", "-", *extra, stdin=spec)
+            self.assertEqual(p.returncode, 2, extra)
+            self.assertIn("CONFLICTING_INPUT", p.stderr)
+        # Output flags remain combinable with --spec.
+        p = cli("--spec", "-", "--format", "json", "--ledger",
+                stdin=spec)
+        self.assertEqual(p.returncode, 0)
+
+    def test_spec_duplicate_json_key_rejected(self):
+        # Duplicate keys used to be last-wins silently, so a repeated
+        # dtstart quietly changed the expansion.
+        raw = ('{"dtstart":"2026-01-01T09:00",'
+               '"dtstart":"2027-06-01T09:00","tz":"UTC",'
+               '"rrule":"FREQ=DAILY;COUNT=2"}')
+        p = cli("--spec", "-", stdin=raw)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("DUPLICATE_KEY", p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+
     def test_missing_spec_file(self):
         p = cli("--spec", "does-not-exist.json")
         self.assertEqual(p.returncode, 2)

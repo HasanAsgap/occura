@@ -1038,6 +1038,24 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertTrue(any("2026-02 day -31 does not exist" in n
                             for n in r["notes"]))
 
+    def test_monthly_last_friday_negative_ordinal(self):
+        # Last Friday of Jan-Apr 2026 (Jan 31 and Feb 28 are Saturdays,
+        # so those months end a day earlier): 30, 27, 27, 24.
+        r = run("2026-01-30T09:00",
+                "FREQ=MONTHLY;COUNT=4;BYDAY=-1FR", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-30", "2026-02-27",
+                                        "2026-03-27", "2026-04-24"])
+
+    def test_monthly_last_weekday_bysetpos_minus1(self):
+        # Last weekday of Jan-Apr 2026: Fri Jan 30, Fri Feb 27,
+        # Tue Mar 31, Thu Apr 30 -- BYSETPOS=-1 over the weekday set,
+        # not a clamp of the month's final calendar day.
+        r = run("2026-01-30T09:00",
+                "FREQ=MONTHLY;COUNT=4;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-30", "2026-02-27",
+                                        "2026-03-31", "2026-04-30"])
+
 
 if __name__ == "__main__":
     unittest.main()

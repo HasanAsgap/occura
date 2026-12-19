@@ -342,6 +342,27 @@ class TestExdateRdateDtstart(unittest.TestCase):
         removed = [e for e in r["ledger"] if "EXDATE_REMOVED" in e["reasons"]]
         self.assertEqual(len(removed), 1)
 
+    def test_exdate_matching_gap_shifted_local_removes(self):
+        # New York 2026-03-08 02:30 does not exist; the occurrence is
+        # printed as 03:30 local. An EXDATE copied from that printed
+        # time must remove it, not silently no-op.
+        r = run("2026-03-07T02:30", "FREQ=DAILY;COUNT=3",
+                tz="America/New_York", exdates=["2026-03-08T03:30"])
+        self.assertEqual(locals_of(r), ["2026-03-07", "2026-03-09"])
+        removed = [e for e in r["ledger"]
+                   if "EXDATE_MATCHED_RESOLVED_LOCAL" in e["reasons"]]
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(removed[0]["utc"], "2026-03-08T07:30:00Z")
+        self.assertEqual(r["notes"], [])
+
+    def test_unmatched_exdate_is_noted_not_silent(self):
+        r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=3", tz="UTC",
+                exdates=["2026-02-01T09:00"])
+        self.assertEqual(len(r["occurrences"]), 3)
+        self.assertEqual(len(r["notes"]), 1)
+        self.assertIn("2026-02-01T09:00:00", r["notes"][0])
+        self.assertIn("matched no candidate", r["notes"][0])
+
     def test_rdate_adds_without_consuming_count(self):
         r = run("2026-01-01T09:00", "FREQ=DAILY;COUNT=2",
                 rdates=["2026-02-14T09:00"])

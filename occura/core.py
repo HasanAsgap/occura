@@ -675,6 +675,7 @@ def expand(spec) -> dict:
         return parsed
 
     exdates = set(_date_list("exdates"))
+    matched_exdates: set[datetime] = set()
     rdates = _date_list("rdates")
 
     ledger: list[LedgerEntry] = []
@@ -698,13 +699,34 @@ def expand(spec) -> dict:
             reasons=source_reasons + reasons,
         )
         if apply_until and _until_reached(rule, naive, utc):
+            if naive in exdates:
+                matched_exdates.add(naive)
             entry.status = "excluded"
             entry.reasons = source_reasons + ["PAST_UNTIL"]
             ledger.append(entry)
             return False
+        # An EXDATE may name either the candidate wall time or, for a
+        # DST-gap candidate, the resolved local time the occurrence
+        # would have carried (02:30 shifted to 03:30): a user copying
+        # the printed occurrence time into EXDATE must not get a
+        # silent no-op.
+        resolved_naive = (aware.replace(tzinfo=None)
+                          if aware is not None else None)
+        exdate_hit = None
         if naive in exdates:
+            exdate_hit = naive
+        elif resolved_naive is not None and resolved_naive in exdates:
+            exdate_hit = resolved_naive
+        if exdate_hit is not None:
+            matched_exdates.add(exdate_hit)
             entry.status = "excluded"
             entry.reasons = source_reasons + ["EXDATE_REMOVED"]
+            if exdate_hit != naive:
+                entry.reasons.append("EXDATE_MATCHED_RESOLVED_LOCAL")
+                entry.resolved_local = resolved_naive.isoformat()
+                if utc is not None:
+                    entry.utc = utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    entry.offset = _format_offset(aware.utcoffset())
             ledger.append(entry)
             return True
         if utc is not None and utc in seen_instants:
@@ -882,6 +904,14 @@ def expand(spec) -> dict:
     # outside the rule window still joins; EXDATE still removes it.
     for naive in sorted(rdates):
         record(naive, ["RDATE"], apply_until=False)
+
+    # An EXDATE that removed nothing is a decision too: name it instead
+    # of letting it vanish silently.
+    for naive in sorted(exdates - matched_exdates):
+        if len(notes) >= MAX_NOTES:
+            break
+        notes.append(f"EXDATE {naive.isoformat()} matched no candidate "
+                     f"in the generated set; nothing was removed")
 
     if suppressed_notes:
         notes.append(f"{suppressed_notes} further period note(s) "

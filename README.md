@@ -52,7 +52,7 @@ subset`). Bad input never produces a traceback.
 python3 -m unittest discover -s tests -v
 ```
 
-63 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
+65 tests: RFC 5545 golden examples, a DST matrix (New York gap/fold,
 Berlin, Lord Howe's 30-minute shift, Apia's skipped day in 2011,
 Kathmandu's +05:45), 45+ hostile rules and 15 hostile specs each checked
 for its exact error code, differential tests against an independent
@@ -90,8 +90,11 @@ libraries hide are stated here and covered by tests:
 - **EXDATE consumes COUNT**: the rule generates `COUNT` candidates, then
   exclusions remove from that set. RDATEs join afterwards, do not
   consume COUNT, and are not bounded by `UNTIL` (which limits RRULE
-  generation only); an `EXDATE` still removes an RDATE. Duplicate
-  instants are excluded and explained.
+  generation only); an `EXDATE` still removes an RDATE. An `EXDATE`
+  may name the candidate wall time or the resolved local time of a
+  gap-shifted occurrence, and one that matches nothing is named in
+  the notes instead of vanishing. Duplicate instants are excluded
+  and explained.
 - **BYDAY + BYMONTHDAY in MONTHLY is an intersection** (the RFC's
   Friday-the-13th rule). Ordinal `BYDAY` in YEARLY without `BYMONTH`
   counts within the year, including when `BYMONTHDAY` intersects it;

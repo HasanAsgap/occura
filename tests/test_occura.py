@@ -1749,6 +1749,28 @@ class TestByLimitAndExpand(unittest.TestCase):
                                         "2027-01-10", "2027-01-20",
                                         "2027-01-24", "2027-02-03"])
 
+    def test_monthly_interval3_on_15th(self):
+        # Quarterly cadence anchored on the 15th, crossing the year.
+        r = run("2026-01-15T09:00",
+                "FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=15;COUNT=5", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-15", "2026-04-15",
+                                        "2026-07-15", "2026-10-15",
+                                        "2027-01-15"])
+
+    def test_daily_february_29_leap_years_only(self):
+        # BYMONTH+BYMONTHDAY filter keeps only leap-year Feb 29ths.
+        r = run("2028-02-29T09:00",
+                "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=29;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2028-02-29", "2032-02-29",
+                                        "2036-02-29"])
+
+    def test_yearly_november_4th_thursday_thanksgiving(self):
+        # Ordinal BYDAY within BYMONTH (Thanksgiving pattern).
+        r = run("2026-11-26T09:00",
+                "FREQ=YEARLY;BYMONTH=11;BYDAY=4TH;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-11-26", "2027-11-25",
+                                        "2028-11-23", "2029-11-22"])
+
 
 if __name__ == "__main__":
     unittest.main()

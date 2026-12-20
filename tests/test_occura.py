@@ -1724,6 +1724,31 @@ class TestByLimitAndExpand(unittest.TestCase):
                                         "2027-01-26", "2027-02-18",
                                         "2027-02-23", "2027-03-18"])
 
+    def test_daily_weekend_only(self):
+        # FREQ=DAILY filtered by BYDAY keeps Saturdays and Sundays only.
+        r = run("2026-01-03T09:00", "FREQ=DAILY;BYDAY=SA,SU;COUNT=6",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-03", "2026-01-04",
+                                        "2026-01-10", "2026-01-11",
+                                        "2026-01-17", "2026-01-18"])
+
+    def test_yearly_january_december_31st(self):
+        # Both months have a 31st; the pair straddles each year boundary.
+        r = run("2026-12-31T09:00",
+                "FREQ=YEARLY;BYMONTH=1,12;BYMONTHDAY=31;COUNT=5", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-12-31", "2027-01-31",
+                                        "2027-12-31", "2028-01-31",
+                                        "2028-12-31"])
+
+    def test_weekly_interval2_sunday_wednesday_wkst_monday(self):
+        # WKST=MO anchors the 2-week cycle across the year boundary.
+        r = run("2026-12-27T09:00",
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,WE;WKST=MO;COUNT=6",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-12-27", "2027-01-06",
+                                        "2027-01-10", "2027-01-20",
+                                        "2027-01-24", "2027-02-03"])
+
 
 if __name__ == "__main__":
     unittest.main()

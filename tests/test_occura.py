@@ -1499,6 +1499,27 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-01-06", "2026-07-28",
                                         "2027-02-16", "2027-09-07"])
 
+    def test_yearly_first_friday_of_november(self):
+        # First Friday of November, hand-checked against the calendar.
+        r = run("2026-11-06T09:00",
+                "FREQ=YEARLY;BYMONTH=11;BYDAY=1FR;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-11-06", "2027-11-05",
+                                        "2028-11-03"])
+
+    def test_monthly_second_last_monday_2026_q1(self):
+        # Second-last Monday of each month, Jan-Mar 2026.
+        r = run("2026-01-19T09:00",
+                "FREQ=MONTHLY;BYDAY=-2MO;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-19", "2026-02-16",
+                                        "2026-03-23"])
+
+    def test_weekly_interval31_thursday(self):
+        # Every thirty-first Thursday from 2026-01-01.
+        r = run("2026-01-01T09:00",
+                "FREQ=WEEKLY;INTERVAL=31;BYDAY=TH;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-01", "2026-08-06",
+                                        "2027-03-11", "2027-10-14"])
+
 
 if __name__ == "__main__":
     unittest.main()

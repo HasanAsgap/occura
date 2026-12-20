@@ -1638,6 +1638,25 @@ class TestByLimitAndExpand(unittest.TestCase):
                 tz="UTC")
         self.assertEqual(locals_of(r), ["2024-01-01", "2029-01-01"])
 
+    def test_monthly_fifth_monday_skips_short_months(self):
+        # Only months with five Mondays contribute in 2026.
+        r = run("2026-03-30T09:00", "FREQ=MONTHLY;BYDAY=5MO;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-03-30", "2026-06-29",
+                                        "2026-08-31", "2026-11-30"])
+
+    def test_yearly_february_29_leap_only(self):
+        r = run("2024-02-29T09:00",
+                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2024-02-29", "2028-02-29",
+                                        "2032-02-29"])
+
+    def test_yearly_last_friday_of_december(self):
+        r = run("2026-12-25T09:00",
+                "FREQ=YEARLY;BYMONTH=12;BYDAY=-1FR;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-12-25", "2027-12-31",
+                                        "2028-12-29"])
+
 
 if __name__ == "__main__":
     unittest.main()

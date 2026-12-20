@@ -1700,6 +1700,30 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-06-15", "2026-12-15",
                                         "2028-06-15", "2028-12-15"])
 
+    def test_monthly_interval3_first_saturday_last_sunday(self):
+        # Quarterly: first Saturday and last Sunday of Jan/Apr/Jul 2026.
+        r = run("2026-01-03T09:00",
+                "FREQ=MONTHLY;INTERVAL=3;BYDAY=1SA,-1SU;COUNT=6", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-03", "2026-01-25",
+                                        "2026-04-04", "2026-04-26",
+                                        "2026-07-04", "2026-07-26"])
+
+    def test_yearly_last_day_of_february_leap_cycle(self):
+        # BYMONTHDAY=-1 in February: 28th, leap 29th, then 28th again.
+        r = run("2027-02-28T09:00",
+                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2027-02-28", "2028-02-29",
+                                        "2029-02-28", "2030-02-28"])
+
+    def test_weekly_interval4_wkst_wednesday_crosses_year(self):
+        # WKST=WE anchors the 4-week cycle: Tue/Thu pairs straddle it.
+        r = run("2026-12-29T09:00",
+                "FREQ=WEEKLY;INTERVAL=4;BYDAY=TU,TH;WKST=WE;COUNT=6",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-12-29", "2027-01-21",
+                                        "2027-01-26", "2027-02-18",
+                                        "2027-02-23", "2027-03-18"])
+
 
 if __name__ == "__main__":
     unittest.main()

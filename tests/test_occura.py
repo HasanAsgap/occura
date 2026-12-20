@@ -1614,6 +1614,30 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-01-03", "2026-10-31",
                                         "2027-08-28", "2028-06-24"])
 
+    def test_yearly_february_last_day_leap_and_common(self):
+        # Last day of February: leap 2024-02-29, then 28th in common years.
+        r = run("2024-02-29T09:00",
+                "FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=-1;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2024-02-29", "2025-02-28",
+                                        "2026-02-28"])
+
+    def test_weekly_interval2_wkst_monday_sunday_pair(self):
+        # DTSTART Sun 2026-01-04, WKST=MO: interval weeks start Dec 29,
+        # Jan 12, Jan 26, Feb 9, so SU/MO pairs interleave across weeks.
+        r = run("2026-01-04T09:00",
+                "FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=MO;COUNT=6",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-04", "2026-01-12",
+                                        "2026-01-18", "2026-01-26",
+                                        "2026-02-01", "2026-02-09"])
+
+    def test_yearly_negative_53rd_monday(self):
+        # Only years with 53 Mondays have a -53MO (the first Monday):
+        # 2024-01-01, then 2029-01-01.
+        r = run("2024-01-01T09:00", "FREQ=YEARLY;BYDAY=-53MO;COUNT=2",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2024-01-01", "2029-01-01"])
+
 
 if __name__ == "__main__":
     unittest.main()

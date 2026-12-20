@@ -8,6 +8,7 @@ Expected values below are derived by hand from RFC 5545 examples and from
 published IANA transition facts, never copied from the program's output.
 """
 
+import calendar
 import random
 import string
 import unittest
@@ -707,6 +708,36 @@ class TestPropertiesAndDifferential(unittest.TestCase):
                 if day.weekday() in chosen:
                     expected.append(day.isoformat())
                 day += timedelta(days=1)
+            self.assertEqual(locals_of(r), expected)
+
+    def test_monthly_ordinal_byday_differential(self):
+        # Independent oracle via calendar.monthrange: the nth (or nth-last)
+        # weekday of each month, skipping months that lack a 5th such day.
+        rng = random.Random(20261220)
+        names = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"]
+
+        def oracle(year, month, ordinal, weekday):
+            ndays = calendar.monthrange(year, month)[1]
+            hits = [d for d in range(1, ndays + 1)
+                    if date(year, month, d).weekday() == weekday]
+            if ordinal > 0:
+                return hits[ordinal - 1] if len(hits) >= ordinal else None
+            return hits[ordinal] if len(hits) >= -ordinal else None
+
+        for _ in range(200):
+            ordinal = rng.choice([1, 2, 3, 4, 5, -1, -2, -3, -4, -5])
+            weekday = rng.randrange(7)
+            count = rng.randrange(1, 13)
+            year, month = 2024 + rng.randrange(4), rng.randrange(1, 13)
+            expected = []
+            while len(expected) < count:
+                day = oracle(year, month, ordinal, weekday)
+                if day is not None:
+                    expected.append(date(year, month, day).isoformat())
+                year, month = (year + month // 12, month % 12 + 1)
+            r = run(f"{expected[0]}T08:15",
+                    f"FREQ=MONTHLY;BYDAY={ordinal}{names[weekday]};"
+                    f"COUNT={count}", tz="UTC")
             self.assertEqual(locals_of(r), expected)
 
     def test_occurrences_sorted_unique_and_ledger_covers_candidates(self):

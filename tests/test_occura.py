@@ -1792,6 +1792,30 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-10-25", "2027-10-31",
                                         "2028-10-29", "2029-10-28"])
 
+    def test_yearly_may_second_sunday(self):
+        # Ordinal BYDAY=2SU inside BYMONTH=5 across four years.
+        r = run("2026-05-10T09:00",
+                "FREQ=YEARLY;BYMONTH=5;BYDAY=2SU;COUNT=4", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-05-10", "2027-05-09",
+                                        "2028-05-14", "2029-05-13"])
+
+    def test_monthly_interval2_last_day(self):
+        # Bimonthly month-end, 30-day September included.
+        r = run("2026-01-31T09:00",
+                "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=-1;COUNT=5", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-31", "2026-03-31",
+                                        "2026-05-31", "2026-07-31",
+                                        "2026-09-30"])
+
+    def test_weekly_weekdays_skip_weekend(self):
+        # Weekday-only weekly rule skips Saturday and Sunday.
+        r = run("2026-03-02T09:00",
+                "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=7", tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-03-02", "2026-03-03",
+                                        "2026-03-04", "2026-03-05",
+                                        "2026-03-06", "2026-03-09",
+                                        "2026-03-10"])
+
 
 if __name__ == "__main__":
     unittest.main()

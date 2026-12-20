@@ -1657,6 +1657,26 @@ class TestByLimitAndExpand(unittest.TestCase):
         self.assertEqual(locals_of(r), ["2026-12-25", "2027-12-31",
                                         "2028-12-29"])
 
+    def test_daily_interval10_crosses_leap_february(self):
+        # 2028 is a leap year: Feb 20 + 10 days lands on Mar 1, not Mar 2.
+        r = run("2028-02-20T09:00", "FREQ=DAILY;INTERVAL=10;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2028-02-20", "2028-03-01",
+                                        "2028-03-11", "2028-03-21"])
+
+    def test_yearly_last_monday_of_february(self):
+        r = run("2028-02-28T09:00",
+                "FREQ=YEARLY;BYMONTH=2;BYDAY=-1MO;COUNT=3", tz="UTC")
+        self.assertEqual(locals_of(r), ["2028-02-28", "2029-02-26",
+                                        "2030-02-25"])
+
+    def test_monthly_two_ordinal_byday(self):
+        # Second Tuesday and fourth Thursday of each month.
+        r = run("2026-01-13T09:00", "FREQ=MONTHLY;BYDAY=2TU,4TH;COUNT=4",
+                tz="UTC")
+        self.assertEqual(locals_of(r), ["2026-01-13", "2026-01-22",
+                                        "2026-02-10", "2026-02-26"])
+
 
 if __name__ == "__main__":
     unittest.main()
